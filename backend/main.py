@@ -10,6 +10,7 @@ import logging
 import os
 import secrets
 import time
+import zlib
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -212,12 +213,14 @@ async def websocket_audio_endpoint(websocket: WebSocket, api_key: str = None):
             try:
                 # Receive message - check what type it is first
                 raw_message = await websocket.receive()
+                logger.info(f"RAW MESSAGE type={raw_message.get('type')} keys={list(raw_message.keys())} text_len={len(raw_message.get('text',''))} bytes_len={len(raw_message.get('bytes',b''))}")
 
                 # Handle text messages (JSON)
                 if raw_message['type'] == 'websocket.receive' and 'text' in raw_message:
                     message = raw_message['text']
                     data = json.loads(message)
                     message_type = data.get('type')
+                    logger.info(f"JSON message type={message_type} keys={list(data.keys())}")
 
                 # Handle binary messages (audio chunks)
                 elif raw_message['type'] == 'websocket.receive' and 'bytes' in raw_message:
@@ -341,53 +344,57 @@ async def websocket_audio_endpoint(websocket: WebSocket, api_key: str = None):
 
 
 async def handle_audio_message(websocket: WebSocket, data: dict):
-    """Handle incoming audio message with compression support"""
+    """Handle incoming audio message - transcribes, then streams the text and
+    TTS audio back as they're generated instead of waiting for the full reply."""
     start_time = time.time()
 
     try:
-        # Decode audio data
         audio_data = base64.b64decode(data['data'])
-
-        # Get context if provided (datetime, etc.)
         context = data.get('context', {})
-        current_datetime = context.get('current_datetime', '')
 
-        # Process through pipeline
-        result = await audio_pipeline.process_audio(
-            audio_data=audio_data,
-            sample_rate=data.get('sample_rate', config['audio']['sample_rate']),
-            format=data.get('format', config['audio']['format']),
-            context=context
+        stt_start = time.time()
+        transcription = await audio_pipeline.stt.transcribe(
+            audio_data,
+            sample_rate=data.get('sample_rate', config['audio']['sample_rate'])
         )
+        stt_time_ms = int((time.time() - stt_start) * 1000)
 
-        # Calculate latency
-        latency_ms = int((time.time() - start_time) * 1000)
+        await websocket.send_json({"type": "transcription", "text": transcription})
 
-        # Check if client supports compression
-        supports_compression = data.get('supports_compression', True)
+        async def on_token(token: str):
+            await websocket.send_json({"type": "token", "text": token})
 
-        if supports_compression:
-            # Use compressed transmission
-            await send_compressed_audio_response(websocket, result, latency_ms)
-        else:
-            # Fallback to uncompressed (legacy)
-            audio_b64 = base64.b64encode(result['audio_output']).decode('utf-8')
-            logger.info(f"Sending uncompressed audio: {len(result['audio_output'])} bytes WAV, {len(audio_b64)} chars base64")
+        async def on_first_token(time_ms: int):
+            await websocket.send_json({"type": "first_token", "time_ms": time_ms})
 
+        async def on_audio_chunk(audio_bytes: bytes, sentence_text: str, chunk_index: int):
+            compressed = zlib.compress(audio_bytes, level=6)
             await websocket.send_json({
-                "type": "audio_response",
-                "transcription": result['transcription'],
-                "text": result['response_text'],
-                "audio": audio_b64,
-                "latency_ms": latency_ms,
-                "metadata": {
-                    "stt_time_ms": result.get('stt_time_ms', 0),
-                    "llm_time_ms": result.get('llm_time_ms', 0),
-                    "tts_time_ms": result.get('tts_time_ms', 0)
-                }
+                "type": "audio_chunk",
+                "chunk_index": chunk_index,
+                "sentence": sentence_text,
+                "audio": base64.b64encode(compressed).decode('utf-8'),
+                "compressed": True
             })
 
-        logger.info(f"Processed audio in {latency_ms}ms")
+        response_text, _ = await audio_pipeline.generate_response_with_progressive_tts(
+            transcription,
+            context=context,
+            on_audio_chunk=on_audio_chunk,
+            on_first_token=on_first_token,
+            on_token=on_token
+        )
+
+        latency_ms = int((time.time() - start_time) * 1000)
+
+        await websocket.send_json({
+            "type": "audio_complete",
+            "text": response_text,
+            "latency_ms": latency_ms,
+            "metadata": {"stt_time_ms": stt_time_ms}
+        })
+
+        logger.info(f"Processed audio (streamed) in {latency_ms}ms")
 
     except Exception as e:
         logger.error(f"Error handling audio message: {e}", exc_info=True)
@@ -397,62 +404,42 @@ async def handle_audio_message(websocket: WebSocket, data: dict):
         })
 
 
-async def send_compressed_audio_response(websocket: WebSocket, result: dict, latency_ms: int):
-    """Send audio response with zlib compression"""
-    import zlib
-
-    try:
-        # Compress audio data
-        compressed = zlib.compress(result['audio_output'], level=6)
-        audio_b64 = base64.b64encode(compressed).decode('utf-8')
-
-        compression_ratio = len(compressed) / len(result['audio_output'])
-        logger.info(f"Compressed audio: {len(result['audio_output'])} bytes -> {len(compressed)} bytes ({compression_ratio:.1%})")
-        logger.info(f"Base64 size: {len(audio_b64)} chars (was {len(base64.b64encode(result['audio_output']).decode('utf-8'))} chars uncompressed)")
-
-        # Send compressed response
-        response_data = {
-            "type": "audio_response_compressed",
-            "transcription": result['transcription'],
-            "text": result['response_text'],
-            "audio": audio_b64,
-            "compressed": True,
-            "original_size": len(result['audio_output']),
-            "compressed_size": len(compressed),
-            "latency_ms": latency_ms,
-            "metadata": {
-                "stt_time_ms": result.get('stt_time_ms', 0),
-                "llm_time_ms": result.get('llm_time_ms', 0),
-                "tts_time_ms": result.get('tts_time_ms', 0)
-            }
-        }
-
-        logger.info(f"Attempting to send compressed WebSocket message...")
-        await websocket.send_json(response_data)
-        logger.info(f"Compressed WebSocket message sent successfully")
-
-    except Exception as e:
-        logger.error(f"Failed to send compressed audio: {e}", exc_info=True)
-        raise
-
-
 async def handle_text_message(websocket: WebSocket, data: dict):
-    """Handle text-only message (for testing without audio)"""
+    """Handle text-only message, streaming the reply text and TTS audio as
+    they're generated instead of waiting for the full response."""
     start_time = time.time()
 
     try:
         text_input = data.get('text', '')
 
-        # Process through LLM and TTS only
-        result = await audio_pipeline.process_text(text_input)
+        async def on_token(token: str):
+            await websocket.send_json({"type": "token", "text": token})
+
+        async def on_first_token(time_ms: int):
+            await websocket.send_json({"type": "first_token", "time_ms": time_ms})
+
+        async def on_audio_chunk(audio_bytes: bytes, sentence_text: str, chunk_index: int):
+            compressed = zlib.compress(audio_bytes, level=6)
+            await websocket.send_json({
+                "type": "audio_chunk",
+                "chunk_index": chunk_index,
+                "sentence": sentence_text,
+                "audio": base64.b64encode(compressed).decode('utf-8'),
+                "compressed": True
+            })
+
+        response_text, _ = await audio_pipeline.generate_response_with_progressive_tts(
+            text_input,
+            on_audio_chunk=on_audio_chunk,
+            on_first_token=on_first_token,
+            on_token=on_token
+        )
 
         latency_ms = int((time.time() - start_time) * 1000)
 
         await websocket.send_json({
-            "type": "text_response",
-            "input": text_input,
-            "text": result['response_text'],
-            "audio": base64.b64encode(result['audio_output']).decode('utf-8'),
+            "type": "audio_complete",
+            "text": response_text,
             "latency_ms": latency_ms
         })
 
@@ -489,25 +476,32 @@ def main():
     """Main entry point"""
     import os
 
-    # Check for SSL certificates
-    ssl_keyfile = "/home/nic/Harveylocalaudio/ssl/key.pem"
-    ssl_certfile = "/home/nic/Harveylocalaudio/ssl/cert.pem"
-
-    use_ssl = os.path.exists(ssl_keyfile) and os.path.exists(ssl_certfile)
+    # Run on plain HTTP/WS by default - works in all browsers with no warnings.
+    # SSL is only used if HARVEY_SSL=1 is set in the environment (e.g. for remote access).
+    use_ssl = os.environ.get("HARVEY_SSL", "").strip() == "1"
 
     if use_ssl:
-        logger.info("SSL certificates found - enabling WSS support")
-        uvicorn.run(
-            "main:app",
-            host=config['server']['host'],
-            port=config['server']['port'],
-            log_level=config['logging']['level'].lower(),
-            reload=False,
-            ssl_keyfile=ssl_keyfile,
-            ssl_certfile=ssl_certfile
-        )
-    else:
-        logger.info("No SSL certificates - using WS only")
+        project_root = Path(__file__).parent.parent
+        ssl_keyfile = str(project_root / "ssl" / "key.pem")
+        ssl_certfile = str(project_root / "ssl" / "cert.pem")
+
+        if os.path.exists(ssl_keyfile) and os.path.exists(ssl_certfile):
+            logger.info("SSL mode enabled - running on HTTPS/WSS")
+            uvicorn.run(
+                "main:app",
+                host=config['server']['host'],
+                port=config['server']['port'],
+                log_level=config['logging']['level'].lower(),
+                reload=False,
+                ssl_keyfile=ssl_keyfile,
+                ssl_certfile=ssl_certfile
+            )
+        else:
+            logger.warning("HARVEY_SSL=1 but cert files not found - falling back to HTTP")
+            use_ssl = False
+
+    if not use_ssl:
+        logger.info("Running on HTTP/WS (local mode)")
         uvicorn.run(
             "main:app",
             host=config['server']['host'],

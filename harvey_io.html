@@ -616,6 +616,7 @@
             -webkit-user-select: none;
             user-select: none;
         }
+
     </style>
 </head>
 <body>
@@ -724,6 +725,11 @@
         let isHarveySpeaking = false;
         let audioUnlocked = false; // Track if audio playback is unlocked
 
+        // Live-streamed assistant text bubble (filled in token-by-token, replaced
+        // with the authoritative cleaned text once the response completes)
+        let currentAssistantBubble = null;
+        let currentAssistantRawText = '';
+
         // VAD (Voice Activity Detection) configuration
         const VAD_CONFIG = {
             energyThreshold: 0.01,      // Minimum energy to detect speech
@@ -804,9 +810,15 @@
                         else if (message.type === 'transcription') {
                             console.log('Transcription:', message.text);
                             statusMessage.textContent = 'GENERATING RESPONSE...';
+                            if (!isVoiceMode) {
+                                addChatMessage('user', `🎤 ${message.text}`);
+                            }
                         }
                         else if (message.type === 'first_token') {
                             handleFirstToken(message.time_ms);
+                        }
+                        else if (message.type === 'token') {
+                            handleToken(message);
                         }
                         else if (message.type === 'audio_chunk') {
                             handleAudioChunk(message);
@@ -1009,32 +1021,49 @@
 
                     const actualMimeType = mediaRecorder.mimeType || mimeType;
                     const audioBlob = new Blob(audioChunks, { type: actualMimeType });
-                    console.log('📦 Audio blob:', audioBlob.size, 'bytes');
+                    console.log('📦 Audio blob:', audioBlob.size, 'bytes, type:', actualMimeType);
 
-                    if (audioBlob.size < 1000) {
-                        console.log('⚠️ Recording too short');
-                        statusMessage.textContent = 'TOO SHORT - TRY AGAIN';
+                    if (audioBlob.size < 500) {
+                        console.log('⚠️ Recording too short:', audioBlob.size, 'bytes');
+                        statusMessage.textContent = 'TOO SHORT - SPEAK LOUDER/LONGER';
                         return;
                     }
 
-                    // Send to server
+                    // Send to server using async/await (avoids silent FileReader callback failures)
                     statusMessage.textContent = 'PROCESSING...';
                     try {
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                            const base64Audio = reader.result.split(',')[1];
-                            console.log('📤 Sending audio to server...');
-                            ws.send(JSON.stringify({
-                                type: 'audio',
-                                data: base64Audio,
-                                format: actualMimeType,
-                                sample_rate: 16000
-                            }));
-                        };
-                        reader.readAsDataURL(audioBlob);
+                        const arrayBuffer = await audioBlob.arrayBuffer();
+                        const uint8Array = new Uint8Array(arrayBuffer);
+                        // Encode in chunks to avoid stack overflow on large audio
+                        let binary = '';
+                        for (let i = 0; i < uint8Array.length; i += 8192) {
+                            binary += String.fromCharCode(...uint8Array.subarray(i, i + 8192));
+                        }
+                        const base64Audio = btoa(binary);
+                        // format: just the subtype e.g. "webm" from "audio/webm;codecs=opus"
+                        const fmt = actualMimeType.split('/')[1].split(';')[0];
+                        console.log('📤 Sending', base64Audio.length, 'chars of', fmt, 'audio...');
+
+                        if (!ws || ws.readyState !== WebSocket.OPEN) {
+                            statusMessage.textContent = 'NOT CONNECTED - REFRESH PAGE';
+                            return;
+                        }
+
+                        // Reset any stale streamed-bubble state from a prior turn
+                        currentAssistantBubble = null;
+                        currentAssistantRawText = '';
+
+                        ws.send(JSON.stringify({
+                            type: 'audio',
+                            data: base64Audio,
+                            format: fmt,
+                            mime_type: actualMimeType,
+                            sample_rate: 16000
+                        }));
+                        console.log('✅ Audio sent to server');
                     } catch (error) {
                         console.error('❌ Send error:', error);
-                        statusMessage.textContent = 'SEND ERROR';
+                        statusMessage.textContent = 'SEND ERROR: ' + error.message;
                     }
                 };
 
@@ -1553,6 +1582,9 @@
                 });
 
                 console.log('Sending WebSocket message, size:', message.length, 'chars');
+                // Reset any stale streamed-bubble state from a prior turn
+                currentAssistantBubble = null;
+                currentAssistantRawText = '';
                 ws.send(message);
                 console.log('WebSocket message sent!');
 
@@ -1797,8 +1829,34 @@
 
         // Handle error
         function handleError(message) {
-            statusMessage.textContent = 'ERROR';
+            statusMessage.textContent = 'ERROR: ' + (message || 'unknown');
             console.error('Server error:', message);
+            // Don't leave a half-finished bubble around for the next turn to append into
+            currentAssistantBubble = null;
+            currentAssistantRawText = '';
+            const loadingMsg = document.getElementById('loadingMsg');
+            if (loadingMsg) loadingMsg.remove();
+        }
+
+        // Handle a live text token - appends into a growing assistant bubble so
+        // the reply appears as it's generated instead of all at once at the end
+        function handleToken(message) {
+            if (isVoiceMode) return; // chat bubbles are only shown in chat mode
+
+            const loadingMsg = document.getElementById('loadingMsg');
+            if (loadingMsg) loadingMsg.remove();
+
+            if (!currentAssistantBubble) {
+                currentAssistantBubble = document.createElement('div');
+                currentAssistantBubble.className = 'message assistant';
+                currentAssistantBubble.innerHTML = `<div class="message-bubble"></div><div class="message-meta"></div>`;
+                chatContainer.appendChild(currentAssistantBubble);
+                currentAssistantRawText = '';
+            }
+
+            currentAssistantRawText += message.text;
+            currentAssistantBubble.querySelector('.message-bubble').textContent = currentAssistantRawText;
+            chatContainer.scrollTop = chatContainer.scrollHeight;
         }
 
         // Streaming audio state
@@ -1897,11 +1955,37 @@
             console.log('Audio streaming complete');
             console.log('Full response text:', message.text);
 
-            // Wait for all chunks to finish playing
+            // Finalize the live-streamed bubble with the authoritative cleaned text
+            // (raw streamed tokens may still contain [MEMORY_SAVE]/[TOOL] tags that
+            // only get stripped once the full response has been generated)
+            if (currentAssistantBubble) {
+                currentAssistantBubble.querySelector('.message-bubble').textContent = message.text;
+                if (message.latency_ms != null) {
+                    currentAssistantBubble.querySelector('.message-meta').textContent = `⚡ ${message.latency_ms}ms`;
+                }
+                currentAssistantBubble = null;
+                currentAssistantRawText = '';
+            } else if (!isVoiceMode && message.text) {
+                // No tokens were streamed into chat (e.g. pure voice UI switched mid-turn)
+                addChatMessage('assistant', message.text, message.latency_ms);
+            }
+
+            if (message.latency_ms != null) {
+                latencyDisplay.style.display = 'block';
+                latencyValue.textContent = message.latency_ms;
+            }
+
+            // Wait for all queued audio chunks to finish playing before resetting state
             const checkComplete = setInterval(() => {
                 if (!isPlayingChunks && audioChunkQueue.length === 0) {
                     clearInterval(checkComplete);
-                    statusMessage.textContent = 'PRESS TO ACTIVATE';
+
+                    if (conversationMode) {
+                        statusMessage.textContent = 'YOUR TURN - SPEAK NOW';
+                        setTimeout(() => { startConversationTurn(); }, 500);
+                    } else {
+                        statusMessage.textContent = 'PRESS TO ACTIVATE';
+                    }
                 }
             }, 100);
         }
@@ -1939,6 +2023,10 @@
 
             addChatMessage('user', text);
             chatInput.value = '';
+
+            // Reset any stale streamed-bubble state from a prior turn
+            currentAssistantBubble = null;
+            currentAssistantRawText = '';
 
             // Add loading indicator
             const loadingMsg = document.createElement('div');

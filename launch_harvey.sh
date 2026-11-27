@@ -61,71 +61,81 @@ else
     sleep 3
 fi
 
-# Check if ngrok is already running
-if is_running "ngrok.*http"; then
-    echo -e "${YELLOW}⚠️  Ngrok already running${NC}"
-else
-    echo -e "${YELLOW}🌐 Starting ngrok tunnel...${NC}"
-    nohup ~/ngrok http https://localhost:8765 > /tmp/ngrok.log 2>&1 &
-    NGROK_PID=$!
-    echo $NGROK_PID > /tmp/harvey_ngrok.pid
-    echo -e "${GREEN}✅ Ngrok started (PID: $NGROK_PID)${NC}"
-
-    # Wait for ngrok to be ready
-    sleep 3
-fi
-
-# Get ngrok URL
-echo -e "${YELLOW}🔍 Retrieving ngrok URL...${NC}"
+# Determine access URL - try ngrok, fall back to localhost
+HARVEY_URL="http://localhost:8765"
+LOCAL_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 NGROK_URL=""
-attempt=0
-while [ -z "$NGROK_URL" ] && [ $attempt -lt 10 ]; do
-    NGROK_URL=$(curl -s http://localhost:4040/api/tunnels | python3 -c "import sys, json; data = json.load(sys.stdin); print(data['tunnels'][0]['public_url'] if data.get('tunnels') else '')" 2>/dev/null)
-    if [ -z "$NGROK_URL" ]; then
-        attempt=$((attempt + 1))
-        sleep 1
-    fi
-done
 
-if [ -z "$NGROK_URL" ]; then
-    echo -e "${RED}❌ Failed to retrieve ngrok URL${NC}"
-    echo -e "${YELLOW}💡 Try accessing http://localhost:4040 to see ngrok dashboard${NC}"
-    exit 1
+# Only attempt ngrok if the binary exists and we have internet
+if [ -f ~/ngrok ] || command -v ngrok &>/dev/null; then
+    if is_running "ngrok.*http"; then
+        echo -e "${YELLOW}Ngrok already running${NC}"
+    else
+        echo -e "${YELLOW}Attempting ngrok tunnel (optional)...${NC}"
+        nohup ~/ngrok http http://localhost:8765 > /tmp/ngrok.log 2>&1 &
+        NGROK_PID=$!
+        echo $NGROK_PID > /tmp/harvey_ngrok.pid
+        sleep 3
+    fi
+
+    # Try to get ngrok URL (quick, don't block long)
+    attempt=0
+    while [ -z "$NGROK_URL" ] && [ $attempt -lt 5 ]; do
+        NGROK_URL=$(curl -s --connect-timeout 2 http://localhost:4040/api/tunnels 2>/dev/null | python3 -c "import sys, json; data = json.load(sys.stdin); print(data['tunnels'][0]['public_url'] if data.get('tunnels') else '')" 2>/dev/null)
+        if [ -z "$NGROK_URL" ]; then
+            attempt=$((attempt + 1))
+            sleep 1
+        fi
+    done
+fi
+
+# Set the URL to use - prefer ngrok if available, otherwise localhost
+if [ -n "$NGROK_URL" ]; then
+    HARVEY_URL="$NGROK_URL"
+    echo -e "${GREEN}Ngrok tunnel active${NC}"
+else
+    echo -e "${YELLOW}Running in offline/local mode (no ngrok)${NC}"
 fi
 
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}✅ HARVEY AI IS LIVE!${NC}"
+echo -e "${GREEN}HARVEY iO IS LIVE!${NC}"
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${YELLOW}🌐 Public URL:${NC} ${GREEN}$NGROK_URL${NC}"
-echo -e "${YELLOW}📊 Ngrok Dashboard:${NC} http://localhost:4040"
-echo -e "${YELLOW}📝 Server Logs:${NC} /tmp/harvey_server.log"
+if [ -n "$NGROK_URL" ]; then
+    echo -e "${YELLOW}Public URL:${NC}  ${GREEN}$NGROK_URL${NC}"
+    echo -e "${YELLOW}Dashboard:${NC}   http://localhost:4040"
+fi
+echo -e "${YELLOW}Local URL:${NC}   ${GREEN}http://localhost:8765${NC}"
+if [ -n "$LOCAL_IP" ]; then
+    echo -e "${YELLOW}Network URL:${NC} ${GREEN}http://${LOCAL_IP}:8765${NC}"
+fi
+echo -e "${YELLOW}Server Logs:${NC} /tmp/harvey_server.log"
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 
 # Save URL for later reference
-echo "$NGROK_URL" > /tmp/harvey_url.txt
+echo "$HARVEY_URL" > /tmp/harvey_url.txt
 
 # Open browser
-echo -e "${YELLOW}🌐 Opening browser...${NC}"
-xdg-open "$NGROK_URL" 2>/dev/null || \
-    firefox "$NGROK_URL" 2>/dev/null || \
-    google-chrome "$NGROK_URL" 2>/dev/null || \
-    chromium "$NGROK_URL" 2>/dev/null &
+echo -e "${YELLOW}Opening browser...${NC}"
+xdg-open "$HARVEY_URL" 2>/dev/null || \
+    firefox "$HARVEY_URL" 2>/dev/null || \
+    google-chrome "$HARVEY_URL" 2>/dev/null || \
+    chromium "$HARVEY_URL" 2>/dev/null &
 
 echo ""
-echo -e "${GREEN}🎉 Harvey is ready to use!${NC}"
-echo -e "${YELLOW}💡 To stop Harvey, run: ${NC}./stop_harvey.sh"
+echo -e "${GREEN}Harvey is ready to use!${NC}"
+echo -e "${YELLOW}To stop Harvey, run: ${NC}./stop_harvey.sh"
 echo ""
 echo -e "${YELLOW}Press Ctrl+C to close this window (Harvey will keep running)${NC}"
 echo ""
 
 # Keep script alive to show status
-trap "echo -e '${YELLOW}\n👋 Launcher closed. Harvey is still running.${NC}'; exit 0" INT TERM
+trap "echo -e '${YELLOW}\nLauncher closed. Harvey is still running.${NC}'; exit 0" INT TERM
 
 # Monitor and display stats
 while true; do
     sleep 30
     if [ -f /tmp/harvey_url.txt ]; then
         CURRENT_URL=$(cat /tmp/harvey_url.txt)
-        echo -e "${GREEN}[$(date +'%H:%M:%S')] Harvey is running at: $CURRENT_URL${NC}"
+        echo -e "${GREEN}[$(date +'%H:%M:%S')] Harvey running at: $CURRENT_URL${NC}"
     fi
 done

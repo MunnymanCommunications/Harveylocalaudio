@@ -25,20 +25,35 @@ echo "✅ Backend server started (PID: $SERVER_PID)"
 # Wait a moment for the server to start
 sleep 3
 
-# Open the modern Harvey IO interface
-echo "🌐 Opening Harvey IO interface..."
+# Wait for server to be ready, then open browser
+echo "Waiting for server..."
 cd ..
-xdg-open "file://$(pwd)/harvey_io.html" 2>/dev/null || \
-    firefox "file://$(pwd)/harvey_io.html" 2>/dev/null || \
-    google-chrome "file://$(pwd)/harvey_io.html" 2>/dev/null || \
-    chromium "file://$(pwd)/harvey_io.html" 2>/dev/null
+for i in $(seq 1 15); do
+    if curl -s http://localhost:8765/health > /dev/null 2>&1; then
+        break
+    fi
+    sleep 1
+done
+
+# Get local IP for network access
+LOCAL_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 
 echo ""
-echo "✅ Harvey is ready!"
-echo "📝 Server logs: /tmp/harvey_server.log"
-echo "⏹  To stop the server, run: kill $SERVER_PID"
+echo "Harvey iO is ready!"
+echo "  Local:   http://localhost:8765"
+if [ -n "$LOCAL_IP" ]; then
+    echo "  Network: https://${LOCAL_IP}:8765"
+fi
+echo "  Logs:    /tmp/harvey_server.log"
+echo "  Stop:    kill $SERVER_PID"
 echo ""
-echo "💡 Press Harvey button in the browser to activate!"
+
+# Open browser to localhost (serves the web UI directly)
+echo "Opening browser..."
+xdg-open "http://localhost:8765" 2>/dev/null || \
+    firefox "http://localhost:8765" 2>/dev/null || \
+    google-chrome "http://localhost:8765" 2>/dev/null || \
+    chromium "http://localhost:8765" 2>/dev/null
 
 # Keep script running and show server PID
 echo $SERVER_PID > /tmp/harvey_server.pid

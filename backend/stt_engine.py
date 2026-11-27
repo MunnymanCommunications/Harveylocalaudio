@@ -6,6 +6,8 @@ Uses OpenAI Whisper for high-quality speech recognition
 import io
 import logging
 import asyncio
+import os
+import tempfile
 from typing import Optional, Dict, Any
 
 import numpy as np
@@ -118,36 +120,49 @@ class WhisperSTT:
             # Try soundfile first (fastest for WAV)
             audio_array, sr = sf.read(audio_io)
         except Exception as e:
-            logger.info(f"soundfile failed, trying PyAV: {e}")
-            # Fall back to PyAV for webm/mp4/other formats
+            logger.info(f"soundfile failed, trying PyAV via temp file: {e}")
+            # PyAV requires a real file path for WebM/Opus — BytesIO doesn't work reliably
+            temp_input = None
             try:
-                audio_io.seek(0)
-                container = av.open(audio_io, 'r')
-                audio_stream = next((s for s in container.streams if s.type == 'audio'), None)
+                # Write to temp file so PyAV can detect the container format
+                with tempfile.NamedTemporaryFile(delete=False, suffix='.webm') as tf:
+                    temp_input = tf.name
+                    tf.write(audio_data)
+
+                input_container = av.open(temp_input)
+                audio_stream = next((s for s in input_container.streams if s.type == 'audio'), None)
 
                 if audio_stream is None:
                     raise ValueError("No audio stream found in file")
 
-                # Decode audio frames
+                sr = audio_stream.codec_context.sample_rate or 48000
                 frames = []
-                for frame in container.decode(audio_stream):
-                    array = frame.to_ndarray()
-                    frames.append(array)
+                for frame in input_container.decode(audio_stream):
+                    # to_ndarray() returns (channels, samples) — no format arg in PyAV 16
+                    arr = frame.to_ndarray()
+                    if arr.ndim > 1:
+                        arr = arr.mean(axis=0)  # mix down to mono
+                    frames.append(arr)
 
-                container.close()
+                input_container.close()
 
                 if not frames:
                     raise ValueError("No audio frames decoded")
 
-                # Concatenate all frames
-                audio_array = np.concatenate(frames, axis=1).T
-                sr = audio_stream.rate
-
-                logger.info(f"PyAV decoded: shape={audio_array.shape}, sr={sr}")
+                combined = np.concatenate(frames)
+                # Normalize int16 → float32 [-1, 1]; fltp frames are already float
+                if combined.dtype in (np.int16, np.int32):
+                    audio_array = combined.astype(np.float32) / 32768.0
+                else:
+                    audio_array = combined.astype(np.float32)
+                logger.info(f"PyAV decoded via temp file: samples={len(audio_array)}, sr={sr}")
 
             except Exception as e2:
                 logger.error(f"Both soundfile and PyAV failed: {e2}")
                 raise ValueError(f"Could not decode audio: {e2}")
+            finally:
+                if temp_input and os.path.exists(temp_input):
+                    os.unlink(temp_input)
 
         # Convert to mono if stereo
         if len(audio_array.shape) > 1:

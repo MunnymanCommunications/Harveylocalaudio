@@ -31,53 +31,40 @@ class OllamaClient:
         """Initialize Ollama client and verify model availability"""
         logger.info(f"Initializing Ollama client for model: {self.model}")
 
-        try:
-            # Create async client
-            self.client = ollama.AsyncClient(host=self.base_url)
-
-            # Check if model is available
-            await self._ensure_model_available()
-
-            logger.info("Ollama client initialized successfully")
-
-        except Exception as e:
-            logger.error(f"Failed to initialize Ollama client: {e}")
-            raise
+        self.client = ollama.AsyncClient(host=self.base_url)
+        await self._ensure_model_available()
+        logger.info("Ollama client initialized successfully")
 
     async def cleanup(self):
         """Cleanup resources"""
         self.client = None
 
     async def _ensure_model_available(self):
-        """Check if model is available, pull if not"""
+        """Check if model is available locally; never pull (works offline)"""
         try:
-            # List available models
             models = await self.client.list()
+            model_entries = models.get('models', [])
 
-            model_names = [m['name'] for m in models.get('models', [])]
+            # Normalize names: treat "foo" and "foo:latest" as equivalent
+            def base_name(n):
+                return n.split(':')[0]
 
-            if self.model not in model_names:
-                logger.warning(f"Model {self.model} not found locally. Pulling...")
-                await self._pull_model()
+            available = [m['name'] for m in model_entries]
+            available_base = [base_name(n) for n in available]
+
+            model_base = base_name(self.model)
+
+            if model_base in available_base or self.model in available:
+                logger.info(f"Model {self.model} is available locally")
             else:
-                logger.info(f"Model {self.model} is available")
+                logger.warning(
+                    f"Model {self.model} not found in Ollama list {available}. "
+                    "Will attempt to use it anyway (may work if loaded by blob)."
+                )
 
         except Exception as e:
-            logger.error(f"Error checking model availability: {e}")
-            raise
-
-    async def _pull_model(self):
-        """Pull model from Ollama registry"""
-        logger.info(f"Pulling model: {self.model}")
-
-        try:
-            # Pull model (this can take a while for large models)
-            await self.client.pull(self.model)
-            logger.info(f"Model {self.model} pulled successfully")
-
-        except Exception as e:
-            logger.error(f"Failed to pull model: {e}")
-            raise
+            # Don't crash startup if we can't list models — Ollama might still serve the model
+            logger.warning(f"Could not verify model availability (offline?): {e}. Proceeding anyway.")
 
     async def generate(self, messages: List[Dict[str, str]]) -> str:
         """

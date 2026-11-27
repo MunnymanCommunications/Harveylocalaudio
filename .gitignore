@@ -54,3 +54,6 @@ temp/
 *.onnx
 *.onnx.json
 ssl/
+
+# Harvey personal memory (never commit)
+backend/harvey_memory.json

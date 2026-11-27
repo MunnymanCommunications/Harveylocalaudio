@@ -6,7 +6,9 @@ Orchestrates STT -> LLM -> TTS pipeline for audio-to-audio conversations
 import asyncio
 import io
 import logging
+import re
 import time
+from datetime import datetime
 from typing import Dict, Any, Optional
 
 import numpy as np
@@ -15,6 +17,8 @@ import soundfile as sf
 from stt_engine import WhisperSTT
 from llm_client import OllamaClient
 from tts_engine_local import LocalPiperTTS as CoquiTTS  # Using Piper TTS (Python 3.12 compatible)
+from memory_manager import MemoryManager
+from tool_manager import ToolManager
 
 try:
     from survival_rag import SurvivalRAG
@@ -24,6 +28,11 @@ except ImportError:
     logger.warning("SurvivalRAG not available - running without survival knowledge augmentation")
 
 logger = logging.getLogger(__name__)
+
+# Regex patterns for Harvey's command tags
+MEMORY_SAVE_PATTERN = re.compile(r'\[MEMORY_SAVE:\s*(.+?)\s*\|\s*(.+?)\s*\]', re.IGNORECASE)
+MEMORY_DELETE_PATTERN = re.compile(r'\[MEMORY_DELETE:\s*(.+?)\s*\]', re.IGNORECASE)
+TOOL_PATTERN = re.compile(r'\[TOOL:\s*(\w+)(?:\s*\|\s*(.+?))?\s*\]', re.IGNORECASE)
 
 
 class AudioPipeline:
@@ -37,6 +46,10 @@ class AudioPipeline:
         self.llm: Optional[OllamaClient] = None
         self.tts: Optional[CoquiTTS] = None
         self.survival_rag: Optional[SurvivalRAG] = None
+
+        # Memory and tools
+        self.memory = MemoryManager()
+        self.tools = ToolManager()
 
         # Conversation history
         self.conversation_history = []
@@ -182,6 +195,80 @@ class AudioPipeline:
 
         return result
 
+    def _build_enhanced_system_prompt(self, context: Dict[str, Any] = None) -> str:
+        """
+        Build the full system prompt with date/time, memory contents, and tool list.
+        """
+        context = context or {}
+        parts = [self.system_prompt]
+
+        # Always inject server-side date/time
+        client_datetime = context.get('current_datetime', '')
+        server_datetime = datetime.now().strftime("%A, %B %d, %Y at %I:%M:%S %p")
+        if client_datetime:
+            parts.append(f"\nCurrent date and time (from user's device): {client_datetime}")
+        else:
+            parts.append(f"\nCurrent date and time: {server_datetime}")
+
+        # Inject memory contents
+        memory_context = self.memory.get_memory_context()
+        if memory_context:
+            parts.append(f"\n\n=== YOUR MEMORY (things you have remembered) ===\n{memory_context}\n=== END MEMORY ===")
+        else:
+            parts.append("\n\n[Your memory is currently empty. Use MEMORY_SAVE when the user asks you to remember something.]")
+
+        # Inject available tools
+        parts.append(f"\n\n=== AVAILABLE TOOLS ===\n{self.tools.get_tool_list()}\n=== END TOOLS ===")
+
+        return "\n".join(parts)
+
+    def _process_response_commands(self, response: str) -> str:
+        """
+        Parse and execute any command tags in Harvey's response.
+        Returns the cleaned response text (with command tags removed).
+        """
+        cleaned = response
+
+        # Process MEMORY_SAVE commands
+        for match in MEMORY_SAVE_PATTERN.finditer(response):
+            key, value = match.group(1), match.group(2)
+            result = self.memory.remember(key, value)
+            logger.info(f"Memory command executed: {result}")
+            cleaned = cleaned.replace(match.group(0), "")
+
+        # Process MEMORY_DELETE commands
+        for match in MEMORY_DELETE_PATTERN.finditer(response):
+            key = match.group(1)
+            result = self.memory.forget(key)
+            logger.info(f"Memory delete executed: {result}")
+            cleaned = cleaned.replace(match.group(0), "")
+
+        # Process TOOL commands and inject results
+        for match in TOOL_PATTERN.finditer(response):
+            tool_name = match.group(1)
+            params_str = match.group(2) or ""
+            params = {}
+            if params_str:
+                # Parse simple key=value params
+                for pair in params_str.split(","):
+                    if "=" in pair:
+                        k, v = pair.split("=", 1)
+                        params[k.strip()] = v.strip()
+                    else:
+                        # Single param: use as the first expected param
+                        if tool_name in ("list_files", "read_file", "disk_usage"):
+                            params["path"] = pair.strip()
+                        elif tool_name == "run_command":
+                            params["command"] = pair.strip()
+                        elif tool_name == "write_file":
+                            params["path"] = pair.strip()
+            result = self.tools.execute_tool(tool_name, params)
+            cleaned = cleaned.replace(match.group(0), result)
+
+        # Clean up extra whitespace from removed tags
+        cleaned = re.sub(r'\n{3,}', '\n\n', cleaned).strip()
+        return cleaned
+
     async def generate_response(self, user_input: str, context: Dict[str, Any] = None) -> str:
         """
         Generate LLM response with conversation history and context using streaming
@@ -216,10 +303,8 @@ class AudioPipeline:
             if msg.get('content', '').strip()
         ]
 
-        # Enhance system prompt with context
-        system_content = self.system_prompt
-        if context.get('current_datetime'):
-            system_content += f"\n\nCurrent date and time (Eastern Time): {context['current_datetime']}"
+        # Build enhanced system prompt with date, memory, and tools
+        system_content = self._build_enhanced_system_prompt(context)
 
         # Augment with SurvivalRAG if available
         if self.survival_rag:
@@ -236,7 +321,6 @@ class AudioPipeline:
 
         # Debug logging
         logger.info(f"Generating with {len(messages)} messages, user_input: '{user_input}'")
-        logger.info(f"System prompt: '{self.system_prompt}'")
         for i, msg in enumerate(messages):
             logger.info(f"Message {i}: role={msg.get('role')}, content='{msg.get('content', '')[:50]}'")
 
@@ -265,6 +349,9 @@ class AudioPipeline:
             logger.error(f"Streaming generation failed: {e}")
             raise
 
+        # Process any memory/tool commands in the response
+        response = self._process_response_commands(response)
+
         # Add assistant response to history
         self.conversation_history.append({
             "role": "assistant",
@@ -278,7 +365,8 @@ class AudioPipeline:
         user_input: str,
         context: Dict[str, Any] = None,
         on_audio_chunk: Optional[callable] = None,
-        on_first_token: Optional[callable] = None
+        on_first_token: Optional[callable] = None,
+        on_token: Optional[callable] = None
     ) -> tuple[str, bytes]:
         """
         Generate LLM response with progressive TTS - synthesize speech as sentences complete
@@ -288,6 +376,9 @@ class AudioPipeline:
             context: Additional context (datetime, etc.)
             on_audio_chunk: Optional callback(audio_bytes, sentence_text, chunk_index) for streaming
             on_first_token: Optional callback(time_ms) called when first token arrives
+            on_token: Optional callback(token_text) called for every raw chunk as it streams
+                from the LLM, independent of sentence/TTS boundaries - lets the client show
+                text as it's generated instead of waiting for a sentence or the full reply.
 
         Returns:
             Tuple of (response_text, audio_bytes)
@@ -315,10 +406,8 @@ class AudioPipeline:
             if msg.get('content', '').strip()
         ]
 
-        # Enhance system prompt with context
-        system_content = self.system_prompt
-        if context.get('current_datetime'):
-            system_content += f"\n\nCurrent date and time (Eastern Time): {context['current_datetime']}"
+        # Build enhanced system prompt with date, memory, and tools
+        system_content = self._build_enhanced_system_prompt(context)
 
         # Augment with SurvivalRAG if available
         if self.survival_rag:
@@ -361,6 +450,9 @@ class AudioPipeline:
 
                 response_chunks.append(chunk)
                 sentence_buffer += chunk
+
+                if on_token:
+                    await on_token(chunk)
 
                 # Check if we have a complete sentence
                 if any(sentence_buffer.rstrip().endswith(end) for end in sentence_endings):
@@ -420,6 +512,9 @@ class AudioPipeline:
         except Exception as e:
             logger.error(f"Progressive generation failed: {e}")
             raise
+
+        # Process any memory/tool commands in the response
+        response = self._process_response_commands(response)
 
         # Add assistant response to history
         self.conversation_history.append({
