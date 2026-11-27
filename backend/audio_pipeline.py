@@ -20,14 +20,15 @@ from tts_engine_local import LocalPiperTTS as CoquiTTS  # Using Piper TTS (Pytho
 from memory_manager import MemoryManager
 from tool_manager import ToolManager
 
+logger = logging.getLogger(__name__)
+
 try:
     from survival_rag import SurvivalRAG
     SURVIVAL_RAG_AVAILABLE = True
 except ImportError:
+    SurvivalRAG = None  # keeps the Optional[SurvivalRAG] annotation valid
     SURVIVAL_RAG_AVAILABLE = False
     logger.warning("SurvivalRAG not available - running without survival knowledge augmentation")
-
-logger = logging.getLogger(__name__)
 
 # Regex patterns for Harvey's command tags
 MEMORY_SAVE_PATTERN = re.compile(r'\[MEMORY_SAVE:\s*(.+?)\s*\|\s*(.+?)\s*\]', re.IGNORECASE)
