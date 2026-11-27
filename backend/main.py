@@ -52,6 +52,52 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# Network allowlist: only this machine and the Tailscale network may connect (HTTP and
+# websockets). The server still binds 0.0.0.0, so this is what keeps other devices on the
+# local network out. Override with server.allowed_networks in config.yaml.
+import ipaddress
+
+DEFAULT_ALLOWED_NETWORKS = ["127.0.0.0/8", "::1/128", "100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+_allowed_networks = [
+    ipaddress.ip_network(n)
+    for n in (config['server'].get('allowed_networks') or DEFAULT_ALLOWED_NETWORKS)
+]
+
+
+def _client_allowed(host: Optional[str]) -> bool:
+    if not host:
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if addr.version == 6 and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    return any(addr in net for net in _allowed_networks)
+
+
+class NetworkAllowlistMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            host = (scope.get("client") or (None, None))[0]
+            if not _client_allowed(host):
+                logger.warning(f"Rejected {scope['type']} connection from {host} (not in allowed_networks)")
+                if scope["type"] == "http":
+                    await send({"type": "http.response.start", "status": 403,
+                                "headers": [(b"content-type", b"text/plain")]})
+                    await send({"type": "http.response.body", "body": b"Forbidden"})
+                else:
+                    await send({"type": "websocket.close", "code": 1008})
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(NetworkAllowlistMiddleware)
+
 # Audio pipeline
 audio_pipeline: Optional[AudioPipeline] = None
 

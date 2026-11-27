@@ -4,6 +4,13 @@ server:
   api_key: ""  # Auto-generated on first run if empty
   cors_origins:
     - "*"
+  # Who may connect: this machine and the Tailscale network (100.64.0.0/10). Other devices
+  # on the local network are refused. Add e.g. "192.168.4.0/24" to allow the home LAN.
+  allowed_networks:
+    - "127.0.0.0/8"
+    - "::1/128"
+    - "100.64.0.0/10"
+    - "fd7a:115c:a1e0::/48"
 
 llm:
   provider: "ollama"

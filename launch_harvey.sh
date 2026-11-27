@@ -1,7 +1,8 @@
 #!/bin/bash
 
 # Harvey AI - Complete Launch Script
-# Starts backend, ngrok, and opens the browser automatically
+# Starts the backend and opens the browser. Reachable locally and over Tailscale only;
+# pass --public to also open an ngrok internet tunnel.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -71,24 +72,26 @@ else
     sleep 3
 fi
 
-# Determine access URL - try ngrok, fall back to localhost
+# Access: local + Tailscale only. A public ngrok tunnel is opt-in, because anyone with its
+# URL could reach Harvey (and through it, its tools). Opt in with: ./launch_harvey.sh --public
 HARVEY_URL="http://localhost:8765"
-LOCAL_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+TS_IP=$(tailscale ip -4 2>/dev/null | head -1)
 NGROK_URL=""
+WANT_PUBLIC=0
+if [ "${1:-}" = "--public" ] || [ "${HARVEY_PUBLIC:-0}" = "1" ]; then
+    WANT_PUBLIC=1
+fi
 
-# Only attempt ngrok if the binary exists and we have internet
-if [ -f ~/ngrok ] || command -v ngrok &>/dev/null; then
+if [ "$WANT_PUBLIC" = "1" ] && { [ -f ~/ngrok ] || command -v ngrok &>/dev/null; }; then
+    echo -e "${RED}WARNING: opening a PUBLIC internet tunnel to Harvey iO (--public).${NC}"
     if is_running "ngrok.*http"; then
         echo -e "${YELLOW}Ngrok already running${NC}"
     else
-        echo -e "${YELLOW}Attempting ngrok tunnel (optional)...${NC}"
         nohup ~/ngrok http http://localhost:8765 > /tmp/ngrok.log 2>&1 &
         NGROK_PID=$!
         echo $NGROK_PID > /tmp/harvey_ngrok.pid
         sleep 3
     fi
-
-    # Try to get ngrok URL (quick, don't block long)
     attempt=0
     while [ -z "$NGROK_URL" ] && [ $attempt -lt 5 ]; do
         NGROK_URL=$(curl -s --connect-timeout 2 http://localhost:4040/api/tunnels 2>/dev/null | python3 -c "import sys, json; data = json.load(sys.stdin); print(data['tunnels'][0]['public_url'] if data.get('tunnels') else '')" 2>/dev/null)
@@ -99,24 +102,15 @@ if [ -f ~/ngrok ] || command -v ngrok &>/dev/null; then
     done
 fi
 
-# Set the URL to use - prefer ngrok if available, otherwise localhost
-if [ -n "$NGROK_URL" ]; then
-    HARVEY_URL="$NGROK_URL"
-    echo -e "${GREEN}Ngrok tunnel active${NC}"
-else
-    echo -e "${YELLOW}Running in offline/local mode (no ngrok)${NC}"
-fi
-
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo -e "${GREEN}HARVEY iO IS LIVE!${NC}"
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-if [ -n "$NGROK_URL" ]; then
-    echo -e "${YELLOW}Public URL:${NC}  ${GREEN}$NGROK_URL${NC}"
-    echo -e "${YELLOW}Dashboard:${NC}   http://localhost:4040"
+echo -e "${YELLOW}Local URL:${NC}     ${GREEN}http://localhost:8765${NC}"
+if [ -n "$TS_IP" ]; then
+    echo -e "${YELLOW}Tailscale URL:${NC} ${GREEN}http://${TS_IP}:8765${NC}  (your devices only)"
 fi
-echo -e "${YELLOW}Local URL:${NC}   ${GREEN}http://localhost:8765${NC}"
-if [ -n "$LOCAL_IP" ]; then
-    echo -e "${YELLOW}Network URL:${NC} ${GREEN}http://${LOCAL_IP}:8765${NC}"
+if [ -n "$NGROK_URL" ]; then
+    echo -e "${RED}PUBLIC URL:${NC}    ${RED}$NGROK_URL${NC}  (anyone with this link)"
 fi
 echo -e "${YELLOW}Server Logs:${NC} /tmp/harvey_server.log"
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
