@@ -44,9 +44,19 @@ wait_for_service() {
     return 1
 }
 
+# Only one Harvey can use the GPU at a time: stop Harvey Voice (PersonaPlex) if it's running
+if pgrep -f "python -m moshi[.]server" > /dev/null 2>&1; then
+    echo -e "${YELLOW}Harvey Voice is running - shutting it down to free the GPU...${NC}"
+    pkill -TERM -f "python -m moshi[.]server"
+    for i in $(seq 1 15); do pgrep -f "python -m moshi[.]server" > /dev/null 2>&1 || break; sleep 1; done
+    pkill -KILL -f "python -m moshi[.]server" 2>/dev/null
+    echo -e "${GREEN}Harvey Voice stopped.${NC}"
+fi
+
 # Check if backend is already running
 if is_running "python.*main.py"; then
     echo -e "${YELLOW}⚠️  Backend server already running${NC}"
+    pgrep -f "python.*main.py" | head -1 > /tmp/harvey_backend.pid
 else
     echo -e "${YELLOW}🚀 Starting Harvey backend server...${NC}"
     cd backend
@@ -131,11 +141,24 @@ echo ""
 # Keep script alive to show status
 trap "echo -e '${YELLOW}\nLauncher closed. Harvey is still running.${NC}'; exit 0" INT TERM
 
-# Monitor and display stats
+# Monitor: exit (closing this window) once the backend stops, e.g. after the kill switch in the UI
+BACKEND_PID=$(cat /tmp/harvey_backend.pid 2>/dev/null)
+TICK=0
 while true; do
-    sleep 30
-    if [ -f /tmp/harvey_url.txt ]; then
-        CURRENT_URL=$(cat /tmp/harvey_url.txt)
-        echo -e "${GREEN}[$(date +'%H:%M:%S')] Harvey running at: $CURRENT_URL${NC}"
+    sleep 2
+    if [ -n "$BACKEND_PID" ] && ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+        echo -e "${YELLOW}[$(date +'%H:%M:%S')] Harvey iO backend has stopped.${NC}"
+        if [ -f /tmp/harvey_ngrok.pid ]; then
+            kill "$(cat /tmp/harvey_ngrok.pid)" 2>/dev/null
+            rm -f /tmp/harvey_ngrok.pid
+        fi
+        rm -f /tmp/harvey_backend.pid
+        echo -e "${GREEN}Harvey iO is off. This window will close.${NC}"
+        sleep 3
+        exit 0
+    fi
+    TICK=$((TICK + 1))
+    if [ $((TICK % 15)) -eq 0 ] && [ -f /tmp/harvey_url.txt ]; then
+        echo -e "${GREEN}[$(date +'%H:%M:%S')] Harvey running at: $(cat /tmp/harvey_url.txt)${NC}"
     fi
 done

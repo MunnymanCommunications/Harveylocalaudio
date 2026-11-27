@@ -145,6 +145,38 @@ async def health_check():
     return health_status
 
 
+async def _unload_ollama_models():
+    """Ask Ollama to drop every loaded model from GPU/RAM (keep_alive=0)."""
+    import httpx
+    base_url = config.get('llm', {}).get('base_url', 'http://localhost:11434').rstrip('/')
+    unloaded = []
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            loaded = (await client.get(f"{base_url}/api/ps")).json().get('models', [])
+            names = {m['name'] for m in loaded}
+            names.add(config.get('llm', {}).get('model', ''))
+            for name in filter(None, names):
+                await client.post(f"{base_url}/api/generate", json={"model": name, "keep_alive": 0})
+                if name in {m['name'] for m in loaded}:
+                    unloaded.append(name)
+    except Exception as e:
+        logger.warning(f"Could not unload Ollama models: {e}")
+    return unloaded
+
+
+@app.post("/api/shutdown")
+async def shutdown_server(authenticated: bool = Depends(verify_api_key)):
+    """Kill switch from the UI: unload the LLM, close sessions, and stop this server."""
+    import signal
+    logger.info("Shutdown requested from the web interface")
+    unloaded = await _unload_ollama_models()
+    logger.info(f"Unloaded Ollama models: {unloaded or 'none loaded'}")
+    # Let this response reach the browser, then stop uvicorn gracefully
+    # (that runs shutdown_event, which cleans up the audio pipeline and closes websockets).
+    asyncio.get_running_loop().call_later(0.5, os.kill, os.getpid(), signal.SIGTERM)
+    return {"status": "shutting_down", "unloaded_models": unloaded}
+
+
 @app.get("/config")
 async def get_config(authenticated: bool = Depends(verify_api_key)):
     """Get current configuration (excluding sensitive data)"""

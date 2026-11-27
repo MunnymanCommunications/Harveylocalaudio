@@ -617,9 +617,148 @@
             user-select: none;
         }
 
+        /* Settings menu (kill switch) */
+        .settings-wrap {
+            position: fixed;
+            top: 24px;
+            left: 24px;
+            z-index: 1001;
+            font-family: 'Courier New', monospace;
+        }
+
+        .settings-btn {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            background: rgba(0, 0, 0, 0.8);
+            border: 1px solid #ff0000;
+            color: #ff0000;
+            font-size: 22px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: box-shadow 0.2s ease;
+        }
+
+        .settings-btn:hover,
+        .settings-btn[aria-expanded="true"] {
+            box-shadow: 0 0 15px rgba(255, 0, 0, 0.7);
+        }
+
+        .settings-menu {
+            display: none;
+            margin-top: 10px;
+            min-width: 260px;
+            background: rgba(0, 0, 0, 0.95);
+            border: 1px solid #ff0000;
+            border-radius: 10px;
+            padding: 14px;
+            color: #ff0000;
+            font-size: 12px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            box-shadow: 0 0 20px rgba(255, 0, 0, 0.3);
+        }
+
+        .settings-menu.open {
+            display: block;
+        }
+
+        .settings-menu .menu-title {
+            opacity: 0.7;
+            margin-bottom: 12px;
+        }
+
+        .kill-btn {
+            width: 100%;
+            padding: 12px;
+            background: #1a0000;
+            border: 1px solid #ff0000;
+            border-radius: 6px;
+            color: #ff4444;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: bold;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            cursor: pointer;
+        }
+
+        .kill-btn:hover {
+            background: #330000;
+        }
+
+        .kill-btn.confirm {
+            background: #ff0000;
+            color: #000;
+        }
+
+        .kill-btn:disabled {
+            opacity: 0.5;
+            cursor: wait;
+        }
+
+        .settings-menu .menu-hint {
+            margin-top: 10px;
+            font-size: 10px;
+            opacity: 0.6;
+            text-transform: none;
+            letter-spacing: 0;
+            line-height: 1.4;
+        }
+
+        .shutdown-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 2000;
+            background: #000;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 18px;
+            color: #ff0000;
+            font-family: 'Courier New', monospace;
+            text-align: center;
+            padding: 30px;
+        }
+
+        .shutdown-overlay.show {
+            display: flex;
+        }
+
+        .shutdown-overlay .big {
+            font-size: 28px;
+            letter-spacing: 6px;
+        }
+
+        .shutdown-overlay .small {
+            font-size: 13px;
+            opacity: 0.7;
+            letter-spacing: 1px;
+            max-width: 420px;
+            line-height: 1.6;
+        }
     </style>
 </head>
 <body>
+    <!-- Settings menu with kill switch -->
+    <div class="settings-wrap" id="settingsWrap">
+        <button class="settings-btn" id="settingsBtn" aria-label="Settings" aria-haspopup="true" aria-expanded="false">⚙</button>
+        <div class="settings-menu" id="settingsMenu" role="menu">
+            <div class="menu-title">Settings</div>
+            <button class="kill-btn" id="killBtn" role="menuitem">⏻ Shut down Harvey iO</button>
+            <div class="menu-hint" id="killHint">Unloads the AI model, ends this session and frees the GPU, so you can open Harvey Voice instead.</div>
+        </div>
+    </div>
+
+    <!-- Shown after the kill switch -->
+    <div class="shutdown-overlay" id="shutdownOverlay">
+        <div class="big">HARVEY iO IS OFF</div>
+        <div class="small" id="shutdownDetail">The model is unloaded and the server has stopped. You can close this tab and open Harvey Voice from the desktop.</div>
+    </div>
+
     <!-- Animated background -->
     <div class="grid-background"></div>
     <div class="red-glow"></div>
@@ -766,6 +905,71 @@
         const micButton = document.getElementById('micButton');
         const transcriptionText = document.getElementById('transcriptionText');
 
+        // ===== Settings menu / kill switch =====
+        let harveyShutDown = false;
+        const settingsBtn = document.getElementById('settingsBtn');
+        const settingsMenu = document.getElementById('settingsMenu');
+        const killBtn = document.getElementById('killBtn');
+        const killHint = document.getElementById('killHint');
+        let killArmed = false;
+        let killArmTimer = null;
+
+        function setMenuOpen(open) {
+            settingsMenu.classList.toggle('open', open);
+            settingsBtn.setAttribute('aria-expanded', String(open));
+            if (!open) disarmKill();
+        }
+
+        function disarmKill() {
+            killArmed = false;
+            clearTimeout(killArmTimer);
+            killBtn.classList.remove('confirm');
+            killBtn.textContent = '⏻ Shut down Harvey iO';
+        }
+
+        settingsBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setMenuOpen(!settingsMenu.classList.contains('open'));
+        });
+        settingsMenu.addEventListener('click', (e) => e.stopPropagation());
+        document.addEventListener('click', () => setMenuOpen(false));
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenuOpen(false); });
+
+        killBtn.addEventListener('click', async () => {
+            // First tap arms it, second tap within 5s confirms (works on touch too, no popup)
+            if (!killArmed) {
+                killArmed = true;
+                killBtn.classList.add('confirm');
+                killBtn.textContent = 'Tap again to confirm';
+                killArmTimer = setTimeout(disarmKill, 5000);
+                return;
+            }
+            clearTimeout(killArmTimer);
+            killBtn.disabled = true;
+            killBtn.textContent = 'Shutting down...';
+            harveyShutDown = true;
+            try { if (typeof stopRecording === 'function') stopRecording(); } catch (_) {}
+            try {
+                const res = await fetch('/api/shutdown', { method: 'POST', headers: { 'X-API-Key': API_KEY } });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                const models = (data.unloaded_models || []).join(', ');
+                document.getElementById('shutdownDetail').textContent =
+                    (models ? 'Unloaded ' + models + '. ' : 'Model unloaded. ') +
+                    'The server has stopped and the GPU is free. You can close this tab and open Harvey Voice from the desktop.';
+            } catch (err) {
+                console.error('Shutdown request failed:', err);
+                harveyShutDown = false;
+                killBtn.disabled = false;
+                disarmKill();
+                killHint.textContent = 'Could not reach the server to shut it down (' + err.message + ').';
+                return;
+            }
+            try { if (ws) ws.close(); } catch (_) {}
+            setMenuOpen(false);
+            document.getElementById('shutdownOverlay').classList.add('show');
+        });
+
         // Connect to WebSocket
         function connect() {
             console.log('===== CONNECT FUNCTION CALLED =====');
@@ -854,6 +1058,7 @@
                 ws.onclose = (event) => {
                     console.log('WebSocket closed. Code:', event.code, 'Reason:', event.reason || 'none');
                     updateStatus('DISCONNECTED', 'disconnected');
+                    if (harveyShutDown) return;  // killed on purpose: don't reconnect
                     statusMessage.textContent = 'RECONNECTING...';
                     setTimeout(connect, 3000);
                 };

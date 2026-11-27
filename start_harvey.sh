@@ -14,6 +14,14 @@ if [ ! -d "backend/venv" ]; then
     exit 1
 fi
 
+# Only one Harvey can use the GPU at a time: stop Harvey Voice (PersonaPlex) if it's running
+if pgrep -f "python -m moshi[.]server" > /dev/null 2>&1; then
+    echo "Harvey Voice is running - shutting it down to free the GPU..."
+    pkill -TERM -f "python -m moshi[.]server"
+    for i in $(seq 1 15); do pgrep -f "python -m moshi[.]server" > /dev/null 2>&1 || break; sleep 1; done
+    pkill -KILL -f "python -m moshi[.]server" 2>/dev/null
+fi
+
 # Start the backend server in the background
 echo "🚀 Starting backend server..."
 cd backend
