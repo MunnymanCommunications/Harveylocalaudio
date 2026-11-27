@@ -1,11 +1,12 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Harvey AI Assistant
-Comment=Local Low-Latency AI Voice Assistant
-Exec=/home/nic/Harveylocalaudio/start_harvey.sh
+Name=Harvey iO
+GenericName=Local AI voice assistant
+Comment=Harvey iO with local LLM, memory and tools. Stops Harvey Voice first; only one runs at a time.
+Exec=/home/nic/Harveylocalaudio/launch_harvey.sh
 Icon=/home/nic/Harveylocalaudio/harvey_icon.png
 Terminal=true
-Categories=AudioVideo;Audio;Utility;
-Keywords=AI;Voice;Assistant;Speech;
+Categories=Utility;
+Keywords=AI;Voice;Assistant;Speech;Harvey;
 StartupNotify=true
