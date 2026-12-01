@@ -1,5 +1,5 @@
 # Harvey iO, Lantern Harvey (offline flash-drive install). Python 3.12, wheels only:
-#   pip install --no-index --find-links <drive wheels dir> -r requirements-lantern.txt
+#   pip install --no-index --no-deps --find-links <drive wheels dir> -r requirements-lantern.txt
 # Only what the Lantern path imports: FastAPI server, faster-whisper STT (CTranslate2, CPU int8, no
 # torch), Piper TTS, Ollama over HTTP (aiohttp), psutil. Not needed here: torch, openai-whisper,
 # librosa, soundfile, ollama, webrtcvad, pytz (backend/requirements.txt is the full GPU setup).
@@ -38,10 +38,13 @@ multidict==6.9.1
 propcache==0.5.4
 yarl==1.25.1
 
-# --- speech to text: faster-whisper (PyAV decodes the browser's WebM/Opus or MP4/AAC) ---
+# --- speech to text: faster-whisper ---
+# PyAV ("av") is deliberately NOT here although faster-whisper lists it as a dependency: its wheels bundle FFmpeg
+# built with GPL parts (x264, x265) and patent-encumbered codecs. The Lantern page records plain WAV instead
+# (vendor/pcm-recorder.js) and lantern_env.install_av_stand_in() covers faster-whisper's `import av`.
+# Install with --no-deps (the installer does), because every package is pinned below.
 faster-whisper==1.1.1
 ctranslate2==4.6.0
-av==13.1.0
 onnxruntime==1.19.2
 tokenizers==0.21.0
 huggingface-hub==0.27.1

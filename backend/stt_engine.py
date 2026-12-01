@@ -5,8 +5,8 @@ Two backends behind the same interface (initialize / transcribe / cleanup):
   - WhisperSTT: OpenAI Whisper on PyTorch (the normal Harvey iO setup, GPU).
   - FasterWhisperSTT: faster-whisper (CTranslate2, CPU int8, no torch). Used when WHISPER_MODEL_DIR /
     stt.model_dir is set, stt.engine is "faster-whisper", or torch/openai-whisper is not installed
-    (Lantern Harvey). Browser audio (WebM/Opus, MP4/AAC, WAV) is decoded with PyAV, which
-    faster-whisper already depends on and which ships wheels for Linux and macOS.
+    (Lantern Harvey). Browser audio (WebM/Opus, MP4/AAC, WAV) is decoded by av_worker.py, a separate helper
+    process that uses PyAV (see audio_decode.py for why it is a separate process).
 
 create_stt(config) picks one.
 """
@@ -130,56 +130,19 @@ class WhisperSTT:
             Numpy array of audio samples
         """
         import soundfile as sf
-        import av
         audio_io = io.BytesIO(audio_data)
 
         try:
             # Try soundfile first (fastest for WAV)
             audio_array, sr = sf.read(audio_io)
         except Exception as e:
-            logger.info(f"soundfile failed, trying PyAV via temp file: {e}")
-            # PyAV requires a real file path for WebM/Opus — BytesIO doesn't work reliably
-            temp_input = None
+            logger.info(f"soundfile failed, decoding with the audio helper: {e}")
             try:
-                # Write to temp file so PyAV can detect the container format
-                with tempfile.NamedTemporaryFile(delete=False, suffix='.webm') as tf:
-                    temp_input = tf.name
-                    tf.write(audio_data)
-
-                input_container = av.open(temp_input)
-                audio_stream = next((s for s in input_container.streams if s.type == 'audio'), None)
-
-                if audio_stream is None:
-                    raise ValueError("No audio stream found in file")
-
-                sr = audio_stream.codec_context.sample_rate or 48000
-                frames = []
-                for frame in input_container.decode(audio_stream):
-                    # to_ndarray() returns (channels, samples) — no format arg in PyAV 16
-                    arr = frame.to_ndarray()
-                    if arr.ndim > 1:
-                        arr = arr.mean(axis=0)  # mix down to mono
-                    frames.append(arr)
-
-                input_container.close()
-
-                if not frames:
-                    raise ValueError("No audio frames decoded")
-
-                combined = np.concatenate(frames)
-                # Normalize int16 → float32 [-1, 1]; fltp frames are already float
-                if combined.dtype in (np.int16, np.int32):
-                    audio_array = combined.astype(np.float32) / 32768.0
-                else:
-                    audio_array = combined.astype(np.float32)
-                logger.info(f"PyAV decoded via temp file: samples={len(audio_array)}, sr={sr}")
-
+                from audio_decode import decode_to_float32_16k
+                audio_array, sr = decode_to_float32_16k(audio_data), 16000
             except Exception as e2:
-                logger.error(f"Both soundfile and PyAV failed: {e2}")
+                logger.error(f"Both soundfile and the audio helper failed: {e2}")
                 raise ValueError(f"Could not decode audio: {e2}")
-            finally:
-                if temp_input and os.path.exists(temp_input):
-                    os.unlink(temp_input)
 
         # Convert to mono if stereo
         if len(audio_array.shape) > 1:
@@ -205,53 +168,15 @@ class WhisperSTT:
 def decode_audio_16k(audio_data: bytes) -> np.ndarray:
     """Any browser recording (WAV, WebM/Opus, Ogg, MP4/AAC) -> mono float32 at 16 kHz.
 
-    16-bit PCM WAV is read with the standard library; everything else goes through PyAV (FFmpeg
-    bundled in the wheel), which also resamples, so neither soundfile nor librosa is needed.
+    16-bit PCM WAV is read directly; everything else is decoded by av_worker.py, a separate helper process
+    (PyAV bundles GPL-licensed FFmpeg parts, so Harvey iO never imports it; see audio_decode.py).
     """
-    import wave
+    from audio_decode import decode_to_float32_16k
 
-    try:
-        with wave.open(io.BytesIO(audio_data)) as w:
-            if w.getsampwidth() == 2 and w.getcomptype() == "NONE":
-                sr, channels = w.getframerate(), w.getnchannels()
-                pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
-                if channels > 1:
-                    pcm = pcm.reshape(-1, channels).mean(axis=1)
-                if sr == 16000:
-                    return pcm
-                # fall through to PyAV for resampling
-    except (wave.Error, EOFError):
-        pass
-
-    import av
-
-    # PyAV needs a real file to sniff some containers (WebM from MediaRecorder) reliably.
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".audio") as tf:
-        tf.write(audio_data)
-        path = tf.name
-    try:
-        container = av.open(path)
-        try:
-            stream = next((s for s in container.streams if s.type == "audio"), None)
-            if stream is None:
-                raise ValueError("No audio stream found")
-            resampler = av.AudioResampler(format="flt", layout="mono", rate=16000)
-            chunks = []
-            for frame in container.decode(stream):
-                frame.pts = None
-                for out in resampler.resample(frame):
-                    chunks.append(out.to_ndarray().reshape(-1))
-            for out in resampler.resample(None):  # flush
-                chunks.append(out.to_ndarray().reshape(-1))
-        finally:
-            container.close()
-    finally:
-        os.unlink(path)
-    if not chunks:
-        raise ValueError("No audio frames decoded")
-    return np.concatenate(chunks).astype(np.float32)
+    return decode_to_float32_16k(audio_data)
 
 
+# ---------------------------------------------------------------------------- faster-whisper (class)
 class FasterWhisperSTT:
     """faster-whisper (CTranslate2) Speech-to-Text: CPU int8 by default, no PyTorch."""
 

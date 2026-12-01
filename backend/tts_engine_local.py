@@ -1,46 +1,84 @@
 """
 Text-to-Speech Engine - Local Piper TTS
-Fast, local TTS using Piper for minimal latency
+Fast, local TTS using Piper for minimal latency.
+
+Piper and the espeak-ng library inside it are GPL-3.0-or-later; Harvey iO is MIT. So this module never imports
+Piper: it runs backend/piper_worker.py as a separate process and exchanges text and WAV audio with it over a
+pipe (protocol described in piper_worker.py). The worker starts once and stays up, so each sentence costs one
+round trip, not a model load.
 """
 
 import asyncio
 import io
 import logging
+import sys
+import time
 import wave
 from typing import Optional, Dict, Any
 from pathlib import Path
 
 import numpy as np
-from piper import PiperVoice
+
+from worker_pipe import PipeWorker, RequestError, WorkerError
 
 logger = logging.getLogger(__name__)
 
+WORKER_SCRIPT = Path(__file__).with_name("piper_worker.py")
 
-def _espeak_data_dir() -> Optional[str]:
-    """espeak-ng (inside Piper) silently ignores a data path longer than ~160 characters and
-    falls back to a build-machine path, so a deep install dir (long home/user names) gives
-    'Error processing file .../phontab'. Hand it a short symlink in the temp dir instead."""
-    try:
-        from piper.phonemize_espeak import ESPEAK_DATA_DIR
-    except ImportError:
-        return None
-    real = str(ESPEAK_DATA_DIR)
-    if len(real) < 150:
-        return None
-    import os
-    import tempfile
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    link = os.path.join(tempfile.gettempdir(), f"harvey-espeak-{uid}")
-    try:
-        if os.path.realpath(link) != os.path.realpath(real):
-            if os.path.islink(link):
-                os.unlink(link)
-            os.symlink(real, link)
-        logger.info(f"Piper espeak-ng data path is long ({len(real)} chars); using {link}")
-        return link
-    except OSError as e:
-        logger.warning(f"Could not shorten the espeak-ng data path: {e}")
-        return None
+# kept under the old names so callers and tests can still use them
+PiperWorkerError = WorkerError
+PiperRequestError = RequestError
+
+
+class PiperWorker(PipeWorker):
+    """One long-lived piper_worker.py child process. Thread-safe: requests are served one at a time."""
+
+    def __init__(self, voice_path: Path, python: Optional[str] = None, script: Optional[Path] = None):
+        self.voice_path = str(voice_path)
+        self.sample_rate = 22050
+        super().__init__([python or sys.executable, str(script or WORKER_SCRIPT), self.voice_path])
+
+    def _start(self) -> None:
+        line = self._spawn()
+        parts = line.split(None, 1)
+        if not parts or parts[0] != "READY":
+            self._stop()
+            raise WorkerError(line[5:].strip() if parts and parts[0] == "FAIL" else f"unexpected start-up reply: {line!r}")
+        try:
+            self.sample_rate = int(parts[1])
+        except (IndexError, ValueError):
+            pass
+
+    def start(self) -> None:
+        with self._lock:
+            self._start()
+
+    def synthesize(self, text: str, length_scale: float = 1.0) -> bytes:
+        """WAV bytes for `text`. Starts the worker on first use and restarts it once if it died."""
+        import json
+        req = (json.dumps({"text": text, "length_scale": length_scale}) + "\n").encode("utf-8")
+        with self._lock:
+            last: Optional[Exception] = None
+            for _attempt in (1, 2):
+                try:
+                    if not self.alive():
+                        self._start()
+                    self._proc.stdin.write(req)
+                    self._proc.stdin.flush()
+                    deadline = time.monotonic() + self.REQUEST_TIMEOUT_S
+                    head = self._read_line(deadline)
+                    kind, _, rest = head.partition(" ")
+                    if kind == "OK":
+                        return self._read_exact(int(rest), deadline)
+                    if kind == "ERR":
+                        raise RequestError(rest or "could not speak that text")
+                    raise WorkerError(f"unexpected reply: {head!r}")
+                except RequestError:
+                    raise
+                except (BrokenPipeError, OSError, WorkerError, ValueError) as e:
+                    last = e
+                    self._stop()
+            raise WorkerError(str(last) or "the voice program failed")
 
 
 class LocalPiperTTS:
@@ -52,34 +90,31 @@ class LocalPiperTTS:
         voice_path = config.get('voice_path')
         self.voice_model_path = Path(voice_path).expanduser() if voice_path else \
             Path(__file__).parent / 'piper_voices' / 'en_US-joe-medium.onnx'
-        self.voice: Optional[PiperVoice] = None
+        self.voice: Optional[PiperWorker] = None   # the separate piper_worker.py process (see module docstring)
         self.sample_rate = 22050  # Piper default
         self.speed = float(config.get('speed', 1.0) or 1.0)
 
     async def initialize(self):
-        """Initialize TTS engine"""
+        """Initialize TTS engine: start the voice program and wait until the voice is loaded."""
         logger.info(f"Initializing Local Piper TTS with model: {self.voice_model_path}")
         try:
             if not self.voice_model_path.exists():
                 raise FileNotFoundError(f"Piper voice model not found at {self.voice_model_path}")
-
-            # Load voice model
-            espeak_dir = _espeak_data_dir()
-            if espeak_dir:
-                self.voice = PiperVoice.load(str(self.voice_model_path), espeak_data_dir=espeak_dir)
-            else:
-                self.voice = PiperVoice.load(str(self.voice_model_path))
-            self.sample_rate = getattr(getattr(self.voice, 'config', None), 'sample_rate', None) or self.sample_rate
+            worker = PiperWorker(self.voice_model_path)
+            await asyncio.get_event_loop().run_in_executor(None, worker.start)
+            self.voice = worker
+            self.sample_rate = worker.sample_rate or self.sample_rate
             logger.info("Local Piper TTS initialized successfully")
             logger.info(f"Sample rate: {self.sample_rate}Hz")
-
         except Exception as e:
             logger.error(f"Failed to initialize Local Piper TTS: {e}")
             raise
 
     async def cleanup(self):
         """Cleanup resources"""
-        self.voice = None
+        worker, self.voice = self.voice, None
+        if worker is not None:
+            await asyncio.get_event_loop().run_in_executor(None, worker.close)
 
     async def update_config(self, voice_config: Dict[str, Any]):
         """Live settings from the UI (/config/voice): only speed applies to Piper."""
@@ -118,27 +153,9 @@ class LocalPiperTTS:
             return self._generate_silence(1.0)
 
     def _synthesize_sync(self, text: str) -> bytes:
-        """Synchronous synthesis (runs in thread pool)"""
-        # Use synthesize_wav to write directly to buffer
-        wav_buffer = io.BytesIO()
-
-        syn_config = None
-        if self.speed != 1.0:
-            try:
-                from piper import SynthesisConfig
-                syn_config = SynthesisConfig(length_scale=1.0 / self.speed)
-            except ImportError:
-                syn_config = None
-
-        with wave.open(wav_buffer, 'wb') as wav_file:
-            # Piper will set the format, but we can set it manually if needed
-            if syn_config is not None:
-                self.voice.synthesize_wav(text, wav_file, syn_config=syn_config)
-            else:
-                self.voice.synthesize_wav(text, wav_file)
-
-        wav_buffer.seek(0)
-        return wav_buffer.read()
+        """Synchronous synthesis (runs in thread pool): one round trip to the voice program."""
+        scale = 1.0 / self.speed if self.speed != 1.0 else 1.0
+        return self.voice.synthesize(text, scale)
 
     def _generate_silence(self, duration: float) -> bytes:
         """Generate silence WAV"""
