@@ -4,6 +4,7 @@ Ollama client for Gemma 3 14B and other local models
 """
 
 import asyncio
+import json
 import logging
 from typing import List, Dict, Any, Optional
 
@@ -24,6 +25,8 @@ class OllamaClient:
         self.max_tokens = config.get('max_tokens', 2048)
         self.top_p = config.get('top_p', 0.9)
         self.stream = config.get('stream', False)
+        self.num_ctx = config.get('num_ctx', 4096)
+        self.num_gpu = config.get('num_gpu')
 
         self.client: Optional[ollama.AsyncClient] = None
 
@@ -136,6 +139,47 @@ class OllamaClient:
         except Exception as e:
             logger.error(f"Streaming generation failed: {e}")
             raise
+
+    async def chat_stream_with_tools(self, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]],
+                                     model: Optional[str] = None):
+        """
+        Stream one chat round with native tool calling (Ollama /api/chat, local only).
+
+        Yields ("text", str) for spoken content as it arrives, and ("tool_calls", list) if the
+        model asks for tools. The caller runs the tools and calls this again with the results.
+        """
+        payload = {
+            "model": model or self.model,
+            "messages": messages,
+            "tools": tools,
+            "stream": True,
+            "keep_alive": "30m",
+            "options": {
+                "temperature": self.temperature,
+                "num_predict": self.max_tokens,
+                "top_p": self.top_p,
+                "num_ctx": self.num_ctx,
+            },
+        }
+        if self.num_gpu is not None:  # e.g. 0 = keep the model on the CPU (testing next to Harvey Voice)
+            payload["options"]["num_gpu"] = self.num_gpu
+        timeout = aiohttp.ClientTimeout(total=300, sock_read=120)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(f"{self.base_url}/api/chat", json=payload) as resp:
+                if resp.status != 200:
+                    raise RuntimeError(f"Ollama chat failed ({resp.status}): {(await resp.text())[:300]}")
+                async for raw in resp.content:
+                    line = raw.strip()
+                    if not line:
+                        continue
+                    data = json.loads(line)
+                    if data.get("error"):
+                        raise RuntimeError(f"Ollama error: {data['error']}")
+                    message = data.get("message") or {}
+                    if message.get("content"):
+                        yield "text", message["content"]
+                    if message.get("tool_calls"):
+                        yield "tool_calls", message["tool_calls"]
 
     async def check_health(self) -> bool:
         """Check if Ollama server is healthy"""

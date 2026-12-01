@@ -223,6 +223,57 @@ async def shutdown_server(authenticated: bool = Depends(verify_api_key)):
     return {"status": "shutting_down", "unloaded_models": unloaded}
 
 
+@app.get("/vendor/{name}")
+async def vendor_file(name: str):
+    """Locally bundled third-party scripts, so the page works with no internet."""
+    vendor_dir = (Path(__file__).parent.parent / "vendor").resolve()
+    path = (vendor_dir / name).resolve()
+    if path.parent != vendor_dir or not path.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(path)
+
+
+@app.get("/api/model")
+async def get_model(authenticated: bool = Depends(verify_api_key)):
+    """Which brain Harvey is using: 'fast' (default model) or 'smart'."""
+    current = getattr(audio_pipeline, "llm_model_override", None) if audio_pipeline else None
+    return {"mode": "smart" if current else "fast",
+            "fast_model": config['llm']['model'],
+            "smart_model": config['llm'].get('smart_model'),
+            "active_model": current or config['llm']['model']}
+
+
+@app.post("/api/model")
+async def set_model(body: dict, authenticated: bool = Depends(verify_api_key)):
+    """Switch between the fast model and the smart model (both local Ollama models)."""
+    if not audio_pipeline:
+        raise HTTPException(status_code=503, detail="Pipeline not ready")
+    mode = body.get("mode")
+    smart = config['llm'].get('smart_model')
+    if mode == "smart" and not smart:
+        raise HTTPException(status_code=400, detail="No smart_model configured")
+    if mode not in ("fast", "smart"):
+        raise HTTPException(status_code=400, detail="mode must be 'fast' or 'smart'")
+    await audio_pipeline.update_config({"model": smart if mode == "smart" else None})
+    return await get_model(True)
+
+
+@app.get("/api/history/sessions")
+async def history_sessions(authenticated: bool = Depends(verify_api_key)):
+    """Past conversations, newest first (stored locally in ~/.harvey/history.db)."""
+    if not audio_pipeline:
+        raise HTTPException(status_code=503, detail="Pipeline not ready")
+    return {"sessions": audio_pipeline.history.sessions(),
+            "current_session": audio_pipeline.history.session_id}
+
+
+@app.get("/api/history/sessions/{session_id}")
+async def history_session(session_id: str, authenticated: bool = Depends(verify_api_key)):
+    if not audio_pipeline:
+        raise HTTPException(status_code=503, detail="Pipeline not ready")
+    return {"session_id": session_id, "turns": audio_pipeline.history.session_turns(session_id)}
+
+
 @app.get("/config")
 async def get_config(authenticated: bool = Depends(verify_api_key)):
     """Get current configuration (excluding sensitive data)"""

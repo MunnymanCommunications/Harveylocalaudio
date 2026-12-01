@@ -10,7 +10,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <!-- Pako compression library for audio decompression -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+    <script src="/vendor/pako.min.js"></script>
     <style>
         * {
             margin: 0;
@@ -665,6 +665,52 @@
             display: block;
         }
 
+        .menu-btn {
+            width: 100%;
+            margin-bottom: 8px;
+            padding: 9px 10px;
+            background: transparent;
+            border: 1px solid rgba(255, 0, 0, 0.6);
+            border-radius: 8px;
+            color: #ff0000;
+            font-family: inherit;
+            font-size: 12px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            cursor: pointer;
+            text-align: left;
+        }
+        .menu-btn:hover { box-shadow: 0 0 10px rgba(255, 0, 0, 0.5); }
+        .menu-btn:disabled { opacity: 0.5; cursor: wait; }
+
+        .history-panel {
+            display: none;
+            position: fixed;
+            inset: 80px 24px 24px 24px;
+            max-width: 760px;
+            margin: 0 auto;
+            z-index: 1002;
+            background: rgba(0, 0, 0, 0.96);
+            border: 1px solid #ff0000;
+            border-radius: 12px;
+            padding: 18px;
+            color: #ffd0d0;
+            font-family: 'Courier New', monospace;
+            font-size: 14px;
+            overflow-y: auto;
+            box-shadow: 0 0 30px rgba(255, 0, 0, 0.3);
+        }
+        .history-panel.open { display: block; }
+        .history-panel h2 { color: #ff0000; font-size: 13px; letter-spacing: 3px; text-transform: uppercase; margin: 0 0 14px; }
+        .history-close { float: right; }
+        .history-session { display: block; width: 100%; text-align: left; margin-bottom: 8px; padding: 10px;
+            background: transparent; border: 1px solid rgba(255,0,0,0.35); border-radius: 8px; color: #ffd0d0;
+            font-family: inherit; font-size: 13px; cursor: pointer; }
+        .history-session:hover { border-color: #ff0000; }
+        .history-session .when { color: #ff0000; font-size: 11px; letter-spacing: 1px; }
+        .history-turn { margin: 0 0 12px; line-height: 1.5; white-space: pre-wrap; }
+        .history-turn .who { color: #ff0000; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; }
+
         .settings-menu .menu-title {
             opacity: 0.7;
             margin-bottom: 12px;
@@ -748,9 +794,19 @@
         <button class="settings-btn" id="settingsBtn" aria-label="Settings" aria-haspopup="true" aria-expanded="false">⚙</button>
         <div class="settings-menu" id="settingsMenu" role="menu">
             <div class="menu-title">Settings</div>
+            <button class="menu-btn" id="brainBtn" role="menuitem">Brain: ...</button>
+            <div class="menu-hint" id="brainHint">Fast answers quickly. Smart knows more but takes a few seconds longer.</div>
+            <button class="menu-btn" id="historyBtn" role="menuitem">Past conversations</button>
             <button class="kill-btn" id="killBtn" role="menuitem">⏻ Shut down Harvey iO</button>
             <div class="menu-hint" id="killHint">Unloads the AI model, ends this session and frees the GPU, so you can open Harvey Voice instead.</div>
         </div>
+    </div>
+
+    <!-- Past conversations (stored on this computer in ~/.harvey/history.db) -->
+    <div class="history-panel" id="historyPanel" role="dialog" aria-label="Past conversations">
+        <button class="menu-btn history-close" id="historyClose" style="width:auto">Close</button>
+        <h2 id="historyTitle">Past conversations</h2>
+        <div id="historyBody"></div>
     </div>
 
     <!-- Shown after the kill switch -->
@@ -969,6 +1025,116 @@
             setMenuOpen(false);
             document.getElementById('shutdownOverlay').classList.add('show');
         });
+
+        // ===== Fast / Smart brain switch =====
+        const brainBtn = document.getElementById('brainBtn');
+        const brainHint = document.getElementById('brainHint');
+        let brainInfo = null;
+
+        function showBrain() {
+            if (!brainInfo) return;
+            const smart = brainInfo.mode === 'smart';
+            brainBtn.textContent = 'Brain: ' + (smart ? 'Smart' : 'Fast') + ' (' + brainInfo.active_model + ')';
+        }
+
+        async function loadBrain() {
+            try {
+                const res = await fetch('/api/model', { headers: { 'X-API-Key': API_KEY } });
+                if (res.ok) { brainInfo = await res.json(); showBrain(); }
+            } catch (_) {}
+        }
+
+        brainBtn.addEventListener('click', async () => {
+            if (!brainInfo) return loadBrain();
+            const next = brainInfo.mode === 'smart' ? 'fast' : 'smart';
+            brainBtn.disabled = true;
+            brainBtn.textContent = 'Switching...';
+            try {
+                const res = await fetch('/api/model', {
+                    method: 'POST',
+                    headers: { 'X-API-Key': API_KEY, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mode: next }),
+                });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                brainInfo = await res.json();
+                brainHint.textContent = next === 'smart'
+                    ? 'Smart: the first answer takes longer while the model loads.'
+                    : 'Fast answers quickly. Smart knows more but takes a few seconds longer.';
+            } catch (err) {
+                brainHint.textContent = 'Could not switch (' + err.message + ').';
+            }
+            brainBtn.disabled = false;
+            showBrain();
+        });
+        loadBrain();
+
+        // ===== Past conversations =====
+        const historyPanel = document.getElementById('historyPanel');
+        const historyBody = document.getElementById('historyBody');
+        const historyTitle = document.getElementById('historyTitle');
+
+        function fmtTime(ts) {
+            return new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        }
+
+        async function showSessions() {
+            historyTitle.textContent = 'Past conversations';
+            historyBody.textContent = 'Loading...';
+            try {
+                const res = await fetch('/api/history/sessions', { headers: { 'X-API-Key': API_KEY } });
+                const data = await res.json();
+                historyBody.textContent = '';
+                if (!data.sessions.length) { historyBody.textContent = 'No conversations saved yet.'; return; }
+                for (const sess of data.sessions) {
+                    const b = document.createElement('button');
+                    b.className = 'history-session';
+                    const when = document.createElement('div');
+                    when.className = 'when';
+                    when.textContent = fmtTime(sess.started) + ' · ' + sess.turns + ' messages' +
+                        (sess.session_id === data.current_session ? ' · now' : '');
+                    const first = document.createElement('div');
+                    first.textContent = sess.first_message.slice(0, 140);
+                    b.append(when, first);
+                    b.addEventListener('click', () => showSession(sess.session_id, sess.started));
+                    historyBody.append(b);
+                }
+            } catch (err) {
+                historyBody.textContent = 'Could not load history (' + err.message + ').';
+            }
+        }
+
+        async function showSession(id, started) {
+            historyTitle.textContent = 'Conversation · ' + fmtTime(started);
+            historyBody.textContent = 'Loading...';
+            const res = await fetch('/api/history/sessions/' + encodeURIComponent(id), { headers: { 'X-API-Key': API_KEY } });
+            const data = await res.json();
+            historyBody.textContent = '';
+            const back = document.createElement('button');
+            back.className = 'menu-btn';
+            back.style.width = 'auto';
+            back.textContent = '← All conversations';
+            back.addEventListener('click', showSessions);
+            historyBody.append(back);
+            for (const t of data.turns) {
+                const div = document.createElement('div');
+                div.className = 'history-turn';
+                const who = document.createElement('div');
+                who.className = 'who';
+                who.textContent = (t.role === 'user' ? 'You' : 'Harvey') + ' · ' + new Date(t.ts * 1000).toLocaleTimeString();
+                const text = document.createElement('div');
+                text.textContent = t.content;
+                div.append(who, text);
+                historyBody.append(div);
+            }
+        }
+
+        document.getElementById('historyBtn').addEventListener('click', () => {
+            setMenuOpen(false);
+            historyPanel.classList.add('open');
+            showSessions();
+        });
+        document.getElementById('historyClose').addEventListener('click', () => historyPanel.classList.remove('open'));
+        historyPanel.addEventListener('click', (e) => e.stopPropagation());
 
         // Connect to WebSocket
         function connect() {

@@ -19,6 +19,8 @@ from llm_client import OllamaClient
 from tts_engine_local import LocalPiperTTS as CoquiTTS  # Using Piper TTS (Python 3.12 compatible)
 from memory_manager import MemoryManager
 from tool_manager import ToolManager
+from agent_tools import AgentTools, TOOL_SCHEMAS, spoken_math, system_status
+from history_store import HistoryStore
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +54,15 @@ class AudioPipeline:
         self.memory = MemoryManager()
         self.tools = ToolManager()
 
-        # Conversation history
-        self.conversation_history = []
+        # Native tool calling (calculator, system status, memory, files)
+        self.agent_tools = AgentTools(self.tools, self.memory)
+        self.max_tool_rounds = 4
+
+        # Conversation history: persisted to ~/.harvey/history.db, so recent turns survive a restart
         self.max_history = config['conversation']['max_history']
+        self.history = HistoryStore()
+        self.conversation_history = self.history.recent(limit=self.max_history * 2)
+        logger.info(f"Restored {len(self.conversation_history)} recent turns from {self.history.path}")
         self.system_prompt = config['conversation']['system_prompt']
 
         # Survival mode settings
@@ -211,17 +219,103 @@ class AudioPipeline:
         else:
             parts.append(f"\nCurrent date and time: {server_datetime}")
 
-        # Inject memory contents
+        # Inject memory contents. When asked what he remembers, Harvey should read these out.
         memory_context = self.memory.get_memory_context()
         if memory_context:
-            parts.append(f"\n\n=== YOUR MEMORY (things you have remembered) ===\n{memory_context}\n=== END MEMORY ===")
+            parts.append("\n\n=== FACTS YOU REMEMBER (say them out loud, word for word, when asked) ===\n"
+                         f"{memory_context}\n=== END OF FACTS ===")
         else:
-            parts.append("\n\n[Your memory is currently empty. Use MEMORY_SAVE when the user asks you to remember something.]")
+            parts.append("\n\nYou don't remember any facts yet.")
 
-        # Inject available tools
-        parts.append(f"\n\n=== AVAILABLE TOOLS ===\n{self.tools.get_tool_list()}\n=== END TOOLS ===")
+        parts.append(
+            "\n\nTOOLS: You can call tools. Use calculator for every calculation. You DO have live access to "
+            "this computer: for any question about how it is doing (CPU, GPU, graphics card, memory, RAM, "
+            "disk, temperature) call system_status and report the numbers; never say you lack access. "
+            "Use get_datetime for the time, and save_memory whenever the user tells "
+            "you something to remember or corrects a fact. After a tool returns, tell the user the result in "
+            "plain words. Never write tool names, brackets or code in your spoken reply."
+        )
 
         return "\n".join(parts)
+
+    @staticmethod
+    def _speakable(text: str) -> str:
+        """Remove anything that shouldn't be read aloud (leftover command tags, markdown)."""
+        text = MEMORY_SAVE_PATTERN.sub("", text)
+        text = MEMORY_DELETE_PATTERN.sub("", text)
+        text = TOOL_PATTERN.sub("", text)
+        text = re.sub(r"[*#`_]+", "", text)
+        return re.sub(r"\s{2,}", " ", text).strip()
+
+    async def _agent_stream(self, messages: list):
+        """
+        Stream Harvey's reply, running any tools he asks for in between.
+
+        Yields spoken text chunks. If the model calls tools, they run and their results go back
+        to the model, which then answers using them (up to max_tool_rounds rounds).
+        """
+        messages = list(messages)
+        model = getattr(self, "llm_model_override", None)
+
+        # Spoken maths is worked out up front, so the answer never depends on the model
+        # remembering to call the calculator.
+        last_user = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
+        math = spoken_math(last_user)
+        if math:
+            logger.info(f"🧮 calculator (pre-computed): {math[1]}")
+            note = (f"\n\nCALCULATOR: the user's question works out to {math[1]}. "
+                    "Tell the user this exact result in plain words.")
+            if messages and messages[0].get("role") == "system":
+                messages[0] = {**messages[0], "content": messages[0]["content"] + note}
+            else:
+                messages.insert(0, {"role": "system", "content": note.strip()})
+
+        # Same idea for questions about this computer: small models often answer them without
+        # calling system_status and invent numbers, so look the numbers up first.
+        if re.search(r"\b(cpu|gpu|graphics card|processor|ram|memory|disk|storage|drive space|"
+                     r"temperature|how hot|computer doing|system status|vram)\b", last_user, re.I):
+            status = system_status()
+            logger.info("🖥️ system status (pre-fetched for the question)")
+            note = (f"\n\nLIVE SYSTEM STATUS of this computer, just measured:\n{status}\n"
+                    "Answer from these numbers exactly; don't invent any.")
+            if messages and messages[0].get("role") == "system":
+                messages[0] = {**messages[0], "content": messages[0]["content"] + note}
+            else:
+                messages.insert(0, {"role": "system", "content": note.strip()})
+
+        spoke = False
+
+        retried_empty = False
+        round_index = 0
+        while round_index <= self.max_tool_rounds:
+            tools = TOOL_SCHEMAS if (round_index < self.max_tool_rounds and not retried_empty) else []
+            content, calls = "", []
+            async for kind, value in self.llm.chat_stream_with_tools(messages, tools, model=model):
+                if kind == "text":
+                    content += value
+                    spoke = spoke or bool(value.strip())
+                    yield value
+                else:
+                    calls.extend(value)
+            if not calls:
+                if not content.strip() and not retried_empty:
+                    # Small models sometimes return nothing when tools are offered: retry without tools.
+                    logger.warning("Empty reply from the model; retrying once without tools")
+                    retried_empty = True
+                    continue
+                if not spoke and math:
+                    # Last resort: say the calculator's answer ourselves rather than nothing.
+                    value = math[1].split(" = ", 1)[1]
+                    yield f"That works out to {value}."
+                return
+            round_index += 1
+            messages.append({"role": "assistant", "content": content, "tool_calls": calls})
+            for call in calls:
+                fn = call.get("function", {})
+                result = await asyncio.to_thread(self.agent_tools.run, fn.get("name", ""), fn.get("arguments", {}))
+                messages.append({"role": "tool", "tool_name": fn.get("name", ""), "content": result})
+            if content.strip():
+                yield " "  # keep a sentence break between pre-tool and post-tool text
 
     def _process_response_commands(self, response: str) -> str:
         """
@@ -331,7 +425,7 @@ class AudioPipeline:
         response_chunks = []
 
         try:
-            async for chunk in self.llm.generate_stream(messages):
+            async for chunk in self._agent_stream(messages):
                 # Measure time to first token
                 if first_token_time is None:
                     first_token_time = time.time() - stream_start
@@ -353,11 +447,13 @@ class AudioPipeline:
         # Process any memory/tool commands in the response
         response = self._process_response_commands(response)
 
-        # Add assistant response to history
+        # Add assistant response to history (in memory and on disk)
         self.conversation_history.append({
             "role": "assistant",
             "content": response
         })
+        self.history.add("user", user_input)
+        self.history.add("assistant", response)
 
         return response
 
@@ -439,7 +535,7 @@ class AudioPipeline:
         sentence_endings = {'.', '!', '?', '\n'}
 
         try:
-            async for chunk in self.llm.generate_stream(messages):
+            async for chunk in self._agent_stream(messages):
                 # Measure time to first token
                 if first_token_time is None:
                     first_token_time = time.time() - stream_start
@@ -457,7 +553,7 @@ class AudioPipeline:
 
                 # Check if we have a complete sentence
                 if any(sentence_buffer.rstrip().endswith(end) for end in sentence_endings):
-                    sentence = sentence_buffer.strip()
+                    sentence = self._speakable(sentence_buffer)
                     if sentence:  # Only synthesize non-empty sentences
                         sentence_count += 1
                         logger.info(f"📝 Sentence {sentence_count} complete ({len(sentence)} chars): {sentence[:50]}...")
@@ -485,6 +581,7 @@ class AudioPipeline:
                     sentence_buffer = ""
 
             # Handle any remaining text that didn't end with punctuation
+            sentence_buffer = self._speakable(sentence_buffer)
             if sentence_buffer.strip():
                 sentence_count += 1
                 logger.info(f"📝 Final fragment ({len(sentence_buffer)} chars): {sentence_buffer[:50]}...")
@@ -517,11 +614,13 @@ class AudioPipeline:
         # Process any memory/tool commands in the response
         response = self._process_response_commands(response)
 
-        # Add assistant response to history
+        # Add assistant response to history (in memory and on disk)
         self.conversation_history.append({
             "role": "assistant",
             "content": response
         })
+        self.history.add("user", user_input)
+        self.history.add("assistant", response)
 
         # Combine all audio chunks
         combined_audio = await self._combine_audio_chunks(audio_chunks)
@@ -607,6 +706,11 @@ class AudioPipeline:
 
             await self.update_tts_config(tts_config)
 
+        if 'model' in settings and self.llm:
+            # Fast/Smart switch: None or '' returns to the configured default model.
+            self.llm_model_override = settings['model'] or None
+            logger.info(f"LLM model now: {self.llm_model_override or self.llm.model}")
+
         if 'temperature' in settings and self.llm:
             self.llm.temperature = settings['temperature']
 
@@ -620,7 +724,7 @@ class AudioPipeline:
             "llm_ready": self.llm is not None,
             "tts_ready": self.tts is not None,
             "conversation_length": len(self.conversation_history),
-            "llm_model": self.config['llm']['model'],
+            "llm_model": getattr(self, "llm_model_override", None) or self.config['llm']['model'],
             "stt_model": self.config['stt']['model'],
             "tts_voice": self.config['tts']['voice']
         }

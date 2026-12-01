@@ -27,6 +27,10 @@ class WhisperSTT:
         self.model_name = config.get('model', 'large-v3')
         self.language = config.get('language', 'en')
         self.device = config.get('device', 'cuda' if torch.cuda.is_available() else 'cpu')
+        if self.device == 'cuda' and not torch.cuda.is_available():
+            self.device = 'cpu'
+        # Vocabulary hint (names etc.) so Whisper spells them right
+        self.initial_prompt = config.get('initial_prompt') or None
 
         self.model: Optional[whisper.Whisper] = None
 
@@ -99,7 +103,8 @@ class WhisperSTT:
         return self.model.transcribe(
             audio_array,
             language=self.language,
-            fp16=(self.device == 'cuda')
+            fp16=(self.device == 'cuda'),
+            initial_prompt=self.initial_prompt,
         )
 
     def _load_audio(self, audio_data: bytes, sample_rate: int) -> np.ndarray:
