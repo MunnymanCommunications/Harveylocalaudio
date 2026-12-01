@@ -234,6 +234,30 @@ TOOL_SCHEMAS = [
 class AgentTools:
     """Runs the tools the model asks for. File tools stay inside the existing sandbox."""
 
+    _STOP = {"the", "my", "and", "for", "about", "where", "what", "that", "this", "all", "its", "your",
+             "info", "fact", "facts", "memory", "details", "detail", "thing", "stuff"}
+
+    @classmethod
+    def _stems(cls, text: str) -> set:
+        import re
+        return {w[:5] for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 3 and w not in cls._STOP}
+
+    def _forget(self, topic: str) -> str:
+        """Forget a topic. Small models often shorten the name ("spare key" for "spare truck key"),
+        so when nothing matches exactly, delete the one saved topic that contains all its words."""
+        out = self.memory.forget(topic)
+        if not str(out).startswith("No memory found"):
+            return out
+        want = self._stems(topic)
+        if not want:
+            return out
+        hits = [t for t in self.memory.list_all() if want <= self._stems(t)]
+        if len(hits) == 1:
+            return self.memory.forget(hits[0])
+        if len(hits) > 1:
+            return f"Several remembered topics match '{topic}': {', '.join(hits[:6])}. Ask which one to forget."
+        return out
+
     def __init__(self, tool_manager, memory_manager):
         self.tm = tool_manager
         self.memory = memory_manager
@@ -242,7 +266,7 @@ class AgentTools:
             "get_datetime": lambda **_: self.tm.get_datetime(),
             "system_status": lambda **_: system_status(),
             "save_memory": lambda topic="", fact="", **_: self.memory.remember(topic, fact),
-            "delete_memory": lambda topic="", **_: self.memory.forget(topic),
+            "delete_memory": lambda topic="", **_: self._forget(topic),
             "search_memory": lambda query="", **_: self.memory.search_text(query),
             "list_files": lambda path=".", **_: self.tm.list_files(path=path),
             "read_file": lambda path="", **_: self.tm.read_file(path=path),

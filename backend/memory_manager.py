@@ -157,6 +157,8 @@ class MemoryManager:
                 keys = [k for k in data if k == key] \
                     or [k for k in data if k.lower() == key.lower()] \
                     or [k for k in data if key.lower() in k.lower()]
+                if len(keys) > 1:  # a partial name matching several facts: never wipe them all
+                    return f"Several remembered topics match '{key}': {', '.join(keys[:6])}. Ask which one to forget."
                 for k in keys:
                     del data[k]
                 if keys:

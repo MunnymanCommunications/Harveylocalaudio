@@ -36,6 +36,10 @@ CONTEXT_TIMEOUT_S = 6
 CONTEXT_MAX_CHARS = 3000
 
 
+class AmbiguousTopic(Exception):
+    """A forget request that matches several memories."""
+
+
 class NexusUnavailable(Exception):
     pass
 
@@ -174,7 +178,10 @@ class NexusMemory:
             return
         try:
             for topic in self._pending_deletes():
-                self._delete_matching(topic)
+                try:
+                    self._delete_matching(topic)
+                except AmbiguousTopic:
+                    logger.warning(f"Queued forget '{topic}' now matches several memories; not deleting any")
                 self._set_pending_deletes([t for t in self._pending_deletes() if t != topic])
             for topic, entry in list(self.fallback._load().items()):
                 fact = self.fallback._value(entry)
@@ -224,7 +231,10 @@ class NexusMemory:
 
     def _delete_matching(self, key: str) -> List[str]:
         gone = []
-        for m in self._matches(key):
+        matches = self._matches(key)
+        if len(matches) > 1:  # a partial name matching several facts: never wipe them all
+            raise AmbiguousTopic([_topic(m) or _content(m)[:60] for m in matches])
+        for m in matches:
             mid = _mid(m)
             if mid:
                 self._request("DELETE", f"/api/memories/{urllib.parse.quote(mid, safe='')}")
@@ -239,6 +249,8 @@ class NexusMemory:
         local_hit = local.startswith("Forgot")
         try:
             gone = self._delete_matching(key)
+        except AmbiguousTopic as e:
+            return f"Several remembered topics match '{key}': {', '.join(e.args[0][:6])}. Ask which one to forget."
         except NexusUnavailable:
             self._set_pending_deletes(self._pending_deletes() + [key])
             return ((local + ". ") if local_hit else "") + \
