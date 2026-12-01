@@ -1,6 +1,14 @@
 """
 Speech-to-Text Engine
-Uses OpenAI Whisper for high-quality speech recognition
+
+Two backends behind the same interface (initialize / transcribe / cleanup):
+  - WhisperSTT: OpenAI Whisper on PyTorch (the normal Harvey iO setup, GPU).
+  - FasterWhisperSTT: faster-whisper (CTranslate2, CPU int8, no torch). Used when WHISPER_MODEL_DIR /
+    stt.model_dir is set, stt.engine is "faster-whisper", or torch/openai-whisper is not installed
+    (Lantern Harvey). Browser audio (WebM/Opus, MP4/AAC, WAV) is decoded with PyAV, which
+    faster-whisper already depends on and which ships wheels for Linux and macOS.
+
+create_stt(config) picks one.
 """
 
 import io
@@ -11,10 +19,9 @@ import tempfile
 from typing import Optional, Dict, Any
 
 import numpy as np
-import soundfile as sf
-import torch
-import whisper
-import av
+
+# openai-whisper / torch / soundfile / librosa are only needed by WhisperSTT and are imported lazily,
+# so the faster-whisper path (Lantern) runs without them.
 
 logger = logging.getLogger(__name__)
 
@@ -26,19 +33,21 @@ class WhisperSTT:
         self.config = config
         self.model_name = config.get('model', 'large-v3')
         self.language = config.get('language', 'en')
+        import torch
         self.device = config.get('device', 'cuda' if torch.cuda.is_available() else 'cpu')
         if self.device == 'cuda' and not torch.cuda.is_available():
             self.device = 'cpu'
         # Vocabulary hint (names etc.) so Whisper spells them right
         self.initial_prompt = config.get('initial_prompt') or None
 
-        self.model: Optional[whisper.Whisper] = None
+        self.model = None
 
     async def initialize(self):
         """Load Whisper model"""
         logger.info(f"Loading Whisper model: {self.model_name} on {self.device}")
 
         try:
+            import whisper
             # Run model loading in thread pool (blocking operation)
             loop = asyncio.get_event_loop()
             self.model = await loop.run_in_executor(
@@ -61,6 +70,7 @@ class WhisperSTT:
             self.model = None
 
             if self.device == 'cuda':
+                import torch
                 torch.cuda.empty_cache()
 
     async def transcribe(self, audio_data: bytes, sample_rate: int = 16000) -> str:
@@ -119,6 +129,8 @@ class WhisperSTT:
         Returns:
             Numpy array of audio samples
         """
+        import soundfile as sf
+        import av
         audio_io = io.BytesIO(audio_data)
 
         try:
@@ -187,3 +199,136 @@ class WhisperSTT:
         import librosa
 
         return librosa.resample(audio, orig_sr=orig_sr, target_sr=target_sr)
+
+
+# ---------------------------------------------------------------------------- faster-whisper
+def decode_audio_16k(audio_data: bytes) -> np.ndarray:
+    """Any browser recording (WAV, WebM/Opus, Ogg, MP4/AAC) -> mono float32 at 16 kHz.
+
+    16-bit PCM WAV is read with the standard library; everything else goes through PyAV (FFmpeg
+    bundled in the wheel), which also resamples, so neither soundfile nor librosa is needed.
+    """
+    import wave
+
+    try:
+        with wave.open(io.BytesIO(audio_data)) as w:
+            if w.getsampwidth() == 2 and w.getcomptype() == "NONE":
+                sr, channels = w.getframerate(), w.getnchannels()
+                pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+                if channels > 1:
+                    pcm = pcm.reshape(-1, channels).mean(axis=1)
+                if sr == 16000:
+                    return pcm
+                # fall through to PyAV for resampling
+    except (wave.Error, EOFError):
+        pass
+
+    import av
+
+    # PyAV needs a real file to sniff some containers (WebM from MediaRecorder) reliably.
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".audio") as tf:
+        tf.write(audio_data)
+        path = tf.name
+    try:
+        container = av.open(path)
+        try:
+            stream = next((s for s in container.streams if s.type == "audio"), None)
+            if stream is None:
+                raise ValueError("No audio stream found")
+            resampler = av.AudioResampler(format="flt", layout="mono", rate=16000)
+            chunks = []
+            for frame in container.decode(stream):
+                frame.pts = None
+                for out in resampler.resample(frame):
+                    chunks.append(out.to_ndarray().reshape(-1))
+            for out in resampler.resample(None):  # flush
+                chunks.append(out.to_ndarray().reshape(-1))
+        finally:
+            container.close()
+    finally:
+        os.unlink(path)
+    if not chunks:
+        raise ValueError("No audio frames decoded")
+    return np.concatenate(chunks).astype(np.float32)
+
+
+class FasterWhisperSTT:
+    """faster-whisper (CTranslate2) Speech-to-Text: CPU int8 by default, no PyTorch."""
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.model_path = config.get('model_dir') or config.get('model', 'base')
+        self.model_name = os.path.basename(str(self.model_path).rstrip('/')) or str(self.model_path)
+        self.language = config.get('language', 'en')
+        self.device = config.get('device', 'cpu')
+        self.compute_type = config.get('compute_type', 'int8')
+        self.cpu_threads = int(config.get('cpu_threads') or min(4, os.cpu_count() or 4))
+        self.beam_size = int(config.get('beam_size', 5))
+        self.initial_prompt = config.get('initial_prompt') or None
+        self.model = None
+
+    async def initialize(self):
+        from faster_whisper import WhisperModel
+
+        device = self.device
+        if device == 'cuda':
+            try:
+                import ctranslate2
+                if ctranslate2.get_cuda_device_count() == 0:
+                    device = 'cpu'
+            except Exception:
+                device = 'cpu'
+        compute_type = self.compute_type if device == 'cuda' or self.compute_type.startswith('int8') else 'int8'
+        if self.config.get('model_dir') and not os.path.isdir(self.model_path):
+            raise FileNotFoundError(f"Whisper model directory not found: {self.model_path}")
+        logger.info(f"Loading faster-whisper model {self.model_path} on {device} "
+                    f"({compute_type}, {self.cpu_threads} threads)")
+        def load(ct):
+            return WhisperModel(str(self.model_path), device=device, compute_type=ct,
+                                cpu_threads=self.cpu_threads, num_workers=1)
+
+        loop = asyncio.get_event_loop()
+        try:
+            self.model = await loop.run_in_executor(None, load, compute_type)
+        except ValueError as e:
+            # e.g. an older CPU without efficient int8 support: let CTranslate2 pick what it can do
+            logger.warning(f"faster-whisper could not use {compute_type} ({e}); falling back to 'default'")
+            self.model = await loop.run_in_executor(None, load, "default")
+        self.device = device
+        logger.info("faster-whisper model loaded successfully")
+
+    async def cleanup(self):
+        self.model = None
+
+    async def transcribe(self, audio_data: bytes, sample_rate: int = 16000) -> str:
+        if self.model is None:
+            raise RuntimeError("Whisper model not initialized")
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(None, self._transcribe_sync, audio_data)
+
+    def _transcribe_sync(self, audio_data: bytes) -> str:
+        audio = decode_audio_16k(audio_data)
+        segments, _info = self.model.transcribe(
+            audio,
+            language=self.language,
+            beam_size=self.beam_size,
+            initial_prompt=self.initial_prompt,
+            condition_on_previous_text=False,
+        )
+        text = " ".join(s.text.strip() for s in segments).strip()
+        logger.debug(f"Transcribed: {text}")
+        return text
+
+
+def create_stt(config: Dict[str, Any]):
+    """faster-whisper when asked for (model_dir / engine) or when torch + openai-whisper are missing."""
+    engine = str(config.get('engine', 'whisper')).lower().replace('_', '-')
+    if config.get('model_dir') or engine == 'faster-whisper':
+        return FasterWhisperSTT(config)
+    try:
+        import torch  # noqa: F401
+        import whisper  # noqa: F401
+    except ImportError:
+        logger.info("openai-whisper/torch not installed: using faster-whisper on the CPU")
+        return FasterWhisperSTT({**config, 'device': 'cpu', 'compute_type': 'int8'})
+    return WhisperSTT(config)

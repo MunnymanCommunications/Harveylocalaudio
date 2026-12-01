@@ -12,12 +12,12 @@ from datetime import datetime
 from typing import Dict, Any, Optional
 
 import numpy as np
-import soundfile as sf
 
-from stt_engine import WhisperSTT
+import lantern_env
+from stt_engine import WhisperSTT, create_stt
 from llm_client import OllamaClient
 from tts_engine_local import LocalPiperTTS as CoquiTTS  # Using Piper TTS (Python 3.12 compatible)
-from memory_manager import MemoryManager
+from memory_manager import MemoryManager, create_memory
 from tool_manager import ToolManager
 from agent_tools import AgentTools, TOOL_SCHEMAS, spoken_math, system_status
 from history_store import HistoryStore
@@ -37,6 +37,21 @@ MEMORY_SAVE_PATTERN = re.compile(r'\[MEMORY_SAVE:\s*(.+?)\s*\|\s*(.+?)\s*\]', re
 MEMORY_DELETE_PATTERN = re.compile(r'\[MEMORY_DELETE:\s*(.+?)\s*\]', re.IGNORECASE)
 TOOL_PATTERN = re.compile(r'\[TOOL:\s*(\w+)(?:\s*\|\s*(.+?))?\s*\]', re.IGNORECASE)
 
+# Memory intents in what the user said. Small models sometimes answer "I've forgotten that" without
+# calling the tool, so these drive a nudge before the reply and a safety net after it.
+DONT_FORGET_RE = re.compile(r"\b(don'?t|do not|never)\s+forget\b", re.IGNORECASE)
+FORGET_RE = re.compile(r"\b(forget|erase)\b|\b(delete|remove|wipe)\b.{0,40}\b(memory|memories|remember|fact)", re.IGNORECASE)
+REMEMBER_RE = re.compile(r"(^|[,.!?]\s*|\b(please|can you|could you|i want you to|harvey,?)\s+)"
+                         r"(remember|note|make a note|keep in mind|save)\b(?!\s+(me|anything|what|when|if)\b)"
+                         r"|\b(don'?t|do not|never)\s+forget\b", re.IGNORECASE)
+UPDATE_RE = re.compile(r"\b(actually|i got (that|it) wrong|(that's|that is|it's|it is) (wrong|not right)|"
+                       r"(update|correct|change|fix) (it|that|this|the)|not anymore|no longer)\b", re.IGNORECASE)
+_TOPIC_STOPWORDS = {"the", "a", "an", "my", "our", "your", "of", "is", "to", "and", "for", "in", "on", "at", "about"}
+
+
+def _topic_words(text: str) -> set:
+    return {w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in _TOPIC_STOPWORDS}
+
 
 class AudioPipeline:
     """Complete audio processing pipeline"""
@@ -51,7 +66,8 @@ class AudioPipeline:
         self.survival_rag: Optional[SurvivalRAG] = None
 
         # Memory and tools
-        self.memory = MemoryManager()
+        # JSON file normally; Lantern Nexus when LANTERN_NEXUS_URL is set (see memory_manager.create_memory)
+        self.memory = create_memory()
         self.tools = ToolManager()
 
         # Native tool calling (calculator, system status, memory, files)
@@ -60,7 +76,8 @@ class AudioPipeline:
 
         # Conversation history: persisted to ~/.harvey/history.db, so recent turns survive a restart
         self.max_history = config['conversation']['max_history']
-        self.history = HistoryStore()
+        data = lantern_env.data_dir()
+        self.history = HistoryStore(str(data / "history.db")) if data else HistoryStore()
         self.conversation_history = self.history.recent(limit=self.max_history * 2)
         logger.info(f"Restored {len(self.conversation_history)} recent turns from {self.history.path}")
         self.system_prompt = config['conversation']['system_prompt']
@@ -74,7 +91,7 @@ class AudioPipeline:
 
         # Initialize STT
         try:
-            self.stt = WhisperSTT(self.config['stt'])
+            self.stt = create_stt(self.config['stt'])
             await self.stt.initialize()
             logger.info("STT engine initialized")
         except Exception as e:
@@ -204,9 +221,11 @@ class AudioPipeline:
 
         return result
 
-    def _build_enhanced_system_prompt(self, context: Dict[str, Any] = None) -> str:
+    def _build_enhanced_system_prompt(self, context: Dict[str, Any] = None, memory_context: str = None) -> str:
         """
         Build the full system prompt with date/time, memory contents, and tool list.
+        memory_context: facts already fetched off the event loop (Nexus is an HTTP call); if None
+        they are read here.
         """
         context = context or {}
         parts = [self.system_prompt]
@@ -220,7 +239,8 @@ class AudioPipeline:
             parts.append(f"\nCurrent date and time: {server_datetime}")
 
         # Inject memory contents. When asked what he remembers, Harvey should read these out.
-        memory_context = self.memory.get_memory_context()
+        if memory_context is None:
+            memory_context = self.memory.get_memory_context()
         if memory_context:
             parts.append("\n\n=== FACTS YOU REMEMBER (say them out loud, word for word, when asked) ===\n"
                          f"{memory_context}\n=== END OF FACTS ===")
@@ -232,7 +252,9 @@ class AudioPipeline:
             "this computer: for any question about how it is doing (CPU, GPU, graphics card, memory, RAM, "
             "disk, temperature) call system_status and report the numbers; never say you lack access. "
             "Use get_datetime for the time, and save_memory whenever the user tells "
-            "you something to remember or corrects a fact. After a tool returns, tell the user the result in "
+            "you something to remember or corrects a fact. When the user asks you to forget something, call "
+            "delete_memory with its topic. If asked about something that may have been remembered but is not "
+            "in your facts above, call search_memory. After a tool returns, tell the user the result in "
             "plain words. Never write tool names, brackets or code in your spoken reply."
         )
 
@@ -272,7 +294,9 @@ class AudioPipeline:
 
         # Same idea for questions about this computer: small models often answer them without
         # calling system_status and invent numbers, so look the numbers up first.
-        if re.search(r"\b(cpu|gpu|graphics card|processor|ram|memory|disk|storage|drive space|"
+        # ("memory" alone means Harvey's remembered facts, so only RAM-style phrasings count.)
+        if re.search(r"\b(cpu|gpu|graphics card|processor|ram|memory (usage|use|used|free|left)|free memory|"
+                     r"how much memory|disk|storage|drive space|"
                      r"temperature|how hot|computer doing|system status|vram)\b", last_user, re.I):
             status = system_status()
             logger.info("🖥️ system status (pre-fetched for the question)")
@@ -282,6 +306,38 @@ class AudioPipeline:
                 messages[0] = {**messages[0], "content": messages[0]["content"] + note}
             else:
                 messages.insert(0, {"role": "system", "content": note.strip()})
+
+        # Memory: a forget/remember request gets the matching facts and an explicit instruction.
+        forget_intent = bool(FORGET_RE.search(last_user)) and not DONT_FORGET_RE.search(last_user)
+        update_intent = bool(UPDATE_RE.search(last_user)) and not forget_intent
+        remember_intent = (bool(REMEMBER_RE.search(last_user)) or update_intent) and not forget_intent
+        forget_candidates = []
+        note = ""
+        if (forget_intent or update_intent) and hasattr(self.memory, "search"):
+            try:
+                forget_candidates = await asyncio.to_thread(self.memory.search, last_user, 5)
+            except Exception as e:
+                logger.warning(f"Memory search for a forget/update request failed: {e}")
+        if update_intent:
+            facts = "\n".join(f"- {c['topic']}: {c['fact']}" for c in forget_candidates if c.get('topic'))
+            note = ("\n\nMEMORY: the user may be correcting or updating a fact. If so, call save_memory with the "
+                    "SAME topic as the existing fact and the new value (it replaces the old one) before you reply."
+                    + (f" Remembered facts that may match:\n{facts}" if facts else ""))
+        elif forget_intent:
+            if forget_candidates:
+                facts = "\n".join(f"- {c['topic']}: {c['fact']}" for c in forget_candidates if c.get('topic'))
+                note = ("\n\nMEMORY: the user wants you to forget something. Remembered facts that may match:\n"
+                        f"{facts}\nCall delete_memory with the topic (the words before the colon) of each fact "
+                        "the user means. Only say it is forgotten after the tool confirms it.")
+        elif remember_intent:
+            note = ("\n\nMEMORY: the user wants you to remember something. Call save_memory with a short topic "
+                    "and the fact before you reply.")
+        if note:
+            if messages and messages[0].get("role") == "system":
+                messages[0] = {**messages[0], "content": messages[0]["content"] + note}
+            else:
+                messages.insert(0, {"role": "system", "content": note.strip()})
+        self._turn_tools = []
 
         spoke = False
 
@@ -307,15 +363,37 @@ class AudioPipeline:
                     # Last resort: say the calculator's answer ourselves rather than nothing.
                     value = math[1].split(" = ", 1)[1]
                     yield f"That works out to {value}."
+                await self._memory_safety_net(last_user, forget_intent, remember_intent, forget_candidates)
                 return
             round_index += 1
             messages.append({"role": "assistant", "content": content, "tool_calls": calls})
             for call in calls:
                 fn = call.get("function", {})
+                self._turn_tools.append(fn.get("name", ""))
                 result = await asyncio.to_thread(self.agent_tools.run, fn.get("name", ""), fn.get("arguments", {}))
                 messages.append({"role": "tool", "tool_name": fn.get("name", ""), "content": result})
             if content.strip():
                 yield " "  # keep a sentence break between pre-tool and post-tool text
+
+    async def _memory_safety_net(self, user_text: str, forget_intent: bool, remember_intent: bool,
+                                 forget_candidates: list):
+        """The model replied without the memory tool the user asked for. For a forget request whose
+        target is unambiguous (exactly one remembered topic, every word of it said by the user),
+        delete it ourselves so 'I've forgotten that' is true. Saves are never guessed."""
+        used = set(getattr(self, "_turn_tools", []))
+        if forget_intent and "delete_memory" not in used:
+            said = _topic_words(user_text)
+            strong = [c for c in forget_candidates
+                      if c.get("topic") and _topic_words(c["topic"]) and _topic_words(c["topic"]) <= said]
+            if len(strong) == 1:
+                result = await asyncio.to_thread(self.memory.forget, strong[0]["topic"])
+                logger.info(f"🧠 forget requested but the model didn't call delete_memory; deleted "
+                            f"'{strong[0]['topic']}' directly -> {result}")
+            else:
+                logger.warning(f"Forget requested but no delete_memory call and no single clear match "
+                               f"({[c.get('topic') for c in forget_candidates]})")
+        if remember_intent and "save_memory" not in used:
+            logger.warning("User asked Harvey to remember something but the model did not call save_memory")
 
     def _process_response_commands(self, response: str) -> str:
         """
@@ -398,8 +476,9 @@ class AudioPipeline:
             if msg.get('content', '').strip()
         ]
 
-        # Build enhanced system prompt with date, memory, and tools
-        system_content = self._build_enhanced_system_prompt(context)
+        # Build enhanced system prompt with date, memory, and tools (memory read off the event loop)
+        memory_context = await asyncio.to_thread(self.memory.get_memory_context, user_input)
+        system_content = self._build_enhanced_system_prompt(context, memory_context)
 
         # Augment with SurvivalRAG if available
         if self.survival_rag:
@@ -503,8 +582,9 @@ class AudioPipeline:
             if msg.get('content', '').strip()
         ]
 
-        # Build enhanced system prompt with date, memory, and tools
-        system_content = self._build_enhanced_system_prompt(context)
+        # Build enhanced system prompt with date, memory, and tools (memory read off the event loop)
+        memory_context = await asyncio.to_thread(self.memory.get_memory_context, user_input)
+        system_content = self._build_enhanced_system_prompt(context, memory_context)
 
         # Augment with SurvivalRAG if available
         if self.survival_rag:
@@ -646,7 +726,10 @@ class AudioPipeline:
 
         try:
             import io
-            import soundfile as sf
+            try:
+                import soundfile as sf
+            except ImportError:  # Lantern install: no soundfile, Piper WAVs are joined with `wave`
+                return self._join_wavs(audio_chunks)
             import numpy as np
 
             # Read all audio chunks
@@ -690,6 +773,31 @@ class AudioPipeline:
             # Return first chunk as fallback
             return audio_chunks[0] if audio_chunks else self.tts._generate_silence(1.0)
 
+    def _join_wavs(self, audio_chunks: list[bytes]) -> bytes:
+        """Concatenate WAV chunks that share one PCM format (what Piper produces)."""
+        import wave
+        out = io.BytesIO()
+        params = None
+        with wave.open(out, 'wb') as writer:
+            for i, chunk in enumerate(audio_chunks):
+                try:
+                    with wave.open(io.BytesIO(chunk)) as reader:
+                        p = (reader.getnchannels(), reader.getsampwidth(), reader.getframerate())
+                        if params is None:
+                            params = p
+                            writer.setnchannels(p[0])
+                            writer.setsampwidth(p[1])
+                            writer.setframerate(p[2])
+                        elif p != params:
+                            logger.warning(f"Skipping audio chunk {i}: format {p} != {params}")
+                            continue
+                        writer.writeframes(reader.readframes(reader.getnframes()))
+                except Exception as e:
+                    logger.error(f"Failed to read audio chunk {i}: {e}")
+            if params is None:
+                return self.tts._generate_silence(1.0)
+        return out.getvalue()
+
     async def update_tts_config(self, voice_config: Dict[str, Any]):
         """Update TTS configuration"""
         if self.tts:
@@ -725,8 +833,11 @@ class AudioPipeline:
             "tts_ready": self.tts is not None,
             "conversation_length": len(self.conversation_history),
             "llm_model": getattr(self, "llm_model_override", None) or self.config['llm']['model'],
-            "stt_model": self.config['stt']['model'],
-            "tts_voice": self.config['tts']['voice']
+            "stt_model": getattr(self.stt, "model_name", None) or self.config['stt'].get('model'),
+            "stt_engine": type(self.stt).__name__ if self.stt else None,
+            "tts_voice": self.config['tts'].get('voice'),
+            "memory_store": self.memory.describe() if hasattr(self.memory, "describe") else None,
+            "lantern_mode": lantern_env.lantern_mode()
         }
 
     def clear_history(self):

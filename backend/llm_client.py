@@ -9,7 +9,11 @@ import logging
 from typing import List, Dict, Any, Optional
 
 import aiohttp
-import ollama
+
+try:  # only the unused generate()/generate_stream() helpers need the ollama package
+    import ollama
+except ImportError:
+    ollama = None
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +32,14 @@ class OllamaClient:
         self.num_ctx = config.get('num_ctx', 4096)
         self.num_gpu = config.get('num_gpu')
 
-        self.client: Optional[ollama.AsyncClient] = None
+        self.client = None
 
     async def initialize(self):
         """Initialize Ollama client and verify model availability"""
         logger.info(f"Initializing Ollama client for model: {self.model}")
 
-        self.client = ollama.AsyncClient(host=self.base_url)
+        if ollama is not None:
+            self.client = ollama.AsyncClient(host=self.base_url)
         await self._ensure_model_available()
         logger.info("Ollama client initialized successfully")
 
@@ -42,11 +47,17 @@ class OllamaClient:
         """Cleanup resources"""
         self.client = None
 
+    async def _list_models(self) -> List[Dict[str, Any]]:
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(f"{self.base_url}/api/tags") as resp:
+                resp.raise_for_status()
+                return (await resp.json()).get('models', [])
+
     async def _ensure_model_available(self):
         """Check if model is available locally; never pull (works offline)"""
         try:
-            models = await self.client.list()
-            model_entries = models.get('models', [])
+            model_entries = await self._list_models()
 
             # Normalize names: treat "foo" and "foo:latest" as equivalent
             def base_name(n):
@@ -184,10 +195,8 @@ class OllamaClient:
     async def check_health(self) -> bool:
         """Check if Ollama server is healthy"""
         try:
-            if self.client:
-                models = await self.client.list()
-                return True
-            return False
+            await self._list_models()
+            return True
 
         except Exception as e:
             logger.error(f"Health check failed: {e}")

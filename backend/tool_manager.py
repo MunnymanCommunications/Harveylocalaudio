@@ -42,21 +42,24 @@ class ToolManager:
     """
 
     def __init__(self):
-        self.sandbox_root = os.path.realpath(os.path.expanduser("~/harvey_workspace"))
+        import lantern_env
+        data = lantern_env.data_dir()  # Lantern mode: everything written lives in $LANTERN_DATA
+        workspace = str(data / "workspace") if data else "~/harvey_workspace"
+        self.sandbox_root = os.path.realpath(os.path.expanduser(workspace))
         os.makedirs(self.sandbox_root, exist_ok=True)
 
         # Dedicated, append-only audit trail of every tool call (including
         # blocked/denied ones) - separate file from the general app log so it
         # survives independent of log-level changes and isn't buried in
         # routine INFO noise. One JSON object per line for easy grepping.
-        logs_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+        logs_dir = str(lantern_env.logs_dir() or os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs"))
         os.makedirs(logs_dir, exist_ok=True)
         self.audit_logger = logging.getLogger("harvey.tool_audit")
         self.audit_logger.setLevel(logging.INFO)
         self.audit_logger.propagate = False
         if not self.audit_logger.handlers:
             handler = logging.handlers.RotatingFileHandler(
-                os.path.join(logs_dir, "tool_audit.log"),
+                os.path.join(logs_dir, "harvey-io-tool-audit.log" if data else "tool_audit.log"),
                 maxBytes=10 * 1024 * 1024,
                 backupCount=5,
             )

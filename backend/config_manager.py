@@ -1,6 +1,10 @@
 """
 Configuration Manager
-Handles loading and saving configuration files
+Handles loading and saving configuration files.
+
+Normal mode: config.yaml and .api_key next to this file (as before).
+Lantern mode (LANTERN_HOME / LANTERN_DATA set, see lantern_env.py): config.yaml in the app dir is
+read-only; the API key and any saved changes live in $LANTERN_DATA/harvey-io/.
 """
 
 import os
@@ -10,14 +14,26 @@ from typing import Dict, Any
 
 import yaml
 
+import lantern_env
+
+DEFAULT_CONFIG = Path(__file__).resolve().parent / "config.yaml"
+
 
 class ConfigManager:
     """Manages application configuration"""
 
-    def __init__(self, config_path: str = "config.yaml"):
-        self.config_path = Path(config_path)
+    def __init__(self, config_path: str = None):
+        # Resolve next to this file, so it works whatever the current directory is.
+        self.config_path = Path(config_path) if config_path else DEFAULT_CONFIG
         self.config_dir = self.config_path.parent
-        self.api_key_file = self.config_dir / ".api_key"
+        self.lantern = lantern_env.lantern_mode()
+        data = lantern_env.data_dir()
+        if data is not None:
+            self.api_key_file = data / "api_key"
+            self.local_config_path = data / "config.yaml"
+        else:
+            self.api_key_file = self.config_dir / ".api_key"
+            self.local_config_path = None
 
     def load_config(self) -> Dict[str, Any]:
         """Load configuration from YAML file"""
@@ -26,6 +42,20 @@ class ConfigManager:
 
         with open(self.config_path, 'r') as f:
             config = yaml.safe_load(f)
+
+        if self.lantern:
+            # Settings saved from the UI in Lantern mode (only the sections save_config writes)
+            if self.local_config_path and self.local_config_path.exists():
+                with open(self.local_config_path) as f:
+                    local = yaml.safe_load(f) or {}
+                for section, values in local.items():
+                    if isinstance(values, dict):
+                        config.setdefault(section, {}).update(values)
+            lantern_env.apply_env(config)
+            config['server']['api_key'] = lantern_env.lantern_api_key(self.api_key_file)
+            return config
+
+        lantern_env.apply_env(config)
 
         # Load API key from file if exists
         if self.api_key_file.exists():
@@ -41,8 +71,15 @@ class ConfigManager:
 
     def save_config(self, config: Dict[str, Any]):
         """Save configuration to YAML file"""
+        if self.lantern:
+            # Never write into the app dir: keep only the user-changeable voice settings.
+            with open(self.local_config_path, 'w') as f:
+                yaml.safe_dump({"tts": dict(config.get("tts", {}))}, f, default_flow_style=False)
+            return
+
         # Don't save API key in main config
         config_copy = config.copy()
+        config_copy['server'] = dict(config_copy['server'])
         api_key = config_copy['server']['api_key']
         config_copy['server']['api_key'] = ""
 

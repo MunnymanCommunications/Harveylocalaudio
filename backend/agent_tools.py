@@ -118,11 +118,57 @@ def spoken_math(text: str):
 
 
 # ---------------------------------------------------------------- system status
+def _cpu_name() -> str:
+    import platform
+    try:
+        if platform.system() == "Darwin":
+            out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True,
+                                 text=True, timeout=3).stdout.strip()
+            if out:
+                return out
+        elif platform.system() == "Linux":
+            with open("/proc/cpuinfo") as f:
+                for line in f:
+                    if line.lower().startswith("model name"):
+                        return line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    return platform.processor() or platform.machine()
+
+
+def _gpu_lines() -> List[str]:
+    """NVIDIA via nvidia-smi if present; Apple Silicon reports its unified memory; else nothing."""
+    import platform
+    nvidia_smi = shutil.which("nvidia-smi")
+    if nvidia_smi:
+        try:
+            out = subprocess.run(
+                [nvidia_smi, "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=5).stdout.strip()
+            lines = []
+            for row in out.splitlines():
+                name, util, used, total, temp = [x.strip() for x in row.split(",")]
+                lines.append(f"GPU: {name}, {util}% busy, {int(used) / 1024:.1f} of {int(total) / 1024:.1f} GB "
+                             f"memory used, {temp} C")
+            if lines:
+                return lines
+        except Exception:
+            pass
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        return ["GPU: Apple Silicon integrated GPU. It shares the unified memory (the RAM above) with the CPU; "
+                "macOS does not report its load or temperature without admin rights."]
+    return ["GPU: no NVIDIA or Apple GPU detected (the AI runs on the CPU)"]
+
+
 def system_status() -> str:
     lines = []
-    lines.append(f"CPU: {psutil.cpu_count()} cores, {psutil.cpu_percent(interval=0.3)}% busy")
     try:
-        temps = psutil.sensors_temperatures()
+        lines.append(f"CPU: {_cpu_name()}, {psutil.cpu_count()} cores, {psutil.cpu_percent(interval=0.3)}% busy")
+    except Exception:
+        lines.append(f"CPU: {psutil.cpu_count()} cores")
+    try:
+        temps = psutil.sensors_temperatures()  # missing on macOS -> AttributeError
         cores = temps.get("coretemp") or temps.get("k10temp") or []
         pkg = next((t for t in cores if "package" in (t.label or "").lower() or "tctl" in (t.label or "").lower()),
                    cores[0] if cores else None)
@@ -133,19 +179,20 @@ def system_status() -> str:
     mem = psutil.virtual_memory()
     lines.append(f"RAM (memory): {mem.available / 2**30:.1f} GB free of {mem.total / 2**30:.1f} GB "
                  f"({mem.percent}% in use)")
-    disk = shutil.disk_usage("/")
-    lines.append(f"Disk (storage): {disk.free / 2**30:.0f} GB free of {disk.total / 2**30:.0f} GB")
     try:
-        out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-             "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5).stdout.strip()
-        for row in out.splitlines():
-            name, util, used, total, temp = [x.strip() for x in row.split(",")]
-            lines.append(f"GPU: {name}, {util}% busy, {int(used) / 1024:.1f} of {int(total) / 1024:.1f} GB "
-                         f"memory used, {temp} C")
+        import os
+        disk_path = os.environ.get("LANTERN_HOME") or "/"
+        disk = shutil.disk_usage(disk_path if os.path.exists(disk_path) else "/")
+        lines.append(f"Disk (storage): {disk.free / 2**30:.0f} GB free of {disk.total / 2**30:.0f} GB")
     except Exception:
-        lines.append("GPU: not available")
+        pass
+    try:
+        battery = psutil.sensors_battery()
+        if battery is not None:
+            lines.append(f"Battery: {battery.percent:.0f}%{' (charging)' if battery.power_plugged else ''}")
+    except Exception:
+        pass
+    lines.extend(_gpu_lines())
     return "\n".join(lines)
 
 
@@ -163,12 +210,18 @@ TOOL_SCHEMAS = [
     _fn("get_datetime", "Get the current local date and time."),
     _fn("system_status", "Get live CPU, RAM, disk and GPU usage of this computer."),
     _fn("save_memory", "Permanently remember a fact about the user or their world. Use when told something "
-        "worth remembering, or when the user corrects a fact (save the corrected value under the same topic).",
+        "worth remembering, or when the user corrects or updates a fact (save the new value under the same topic; "
+        "it replaces the old one).",
         {"topic": {"type": "string", "description": "Short label, e.g. 'Catalina birthday'"},
          "fact": {"type": "string", "description": "The fact itself, e.g. 'November 26, 1998'"}},
         ["topic", "fact"]),
-    _fn("delete_memory", "Forget a remembered fact.",
-        {"topic": {"type": "string"}}, ["topic"]),
+    _fn("delete_memory", "Forget a remembered fact when the user asks you to forget or delete it.",
+        {"topic": {"type": "string", "description": "The topic of the fact to forget, e.g. 'spare key'"}},
+        ["topic"]),
+    _fn("search_memory", "Look up remembered facts about something (people, places, plans, numbers) "
+        "when they are not already in your list of facts.",
+        {"query": {"type": "string", "description": "What to look for, e.g. 'Catalina birthday'"}},
+        ["query"]),
     _fn("list_files", "List files in Harvey's workspace folder.",
         {"path": {"type": "string", "description": "Folder inside the workspace, default '.'"}}),
     _fn("read_file", "Read a text file from Harvey's workspace folder.",
@@ -190,6 +243,7 @@ class AgentTools:
             "system_status": lambda **_: system_status(),
             "save_memory": lambda topic="", fact="", **_: self.memory.remember(topic, fact),
             "delete_memory": lambda topic="", **_: self.memory.forget(topic),
+            "search_memory": lambda query="", **_: self.memory.search_text(query),
             "list_files": lambda path=".", **_: self.tm.list_files(path=path),
             "read_file": lambda path="", **_: self.tm.read_file(path=path),
             "write_file": lambda path="", content="", **_: self.tm.write_file(path=path, content=content),

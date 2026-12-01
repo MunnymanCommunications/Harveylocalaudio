@@ -5,9 +5,11 @@ Main FastAPI application with WebSocket support for audio-to-audio conversations
 
 import asyncio
 import base64
+import copy
 import json
 import logging
 import os
+import re
 import secrets
 import time
 import zlib
@@ -17,13 +19,15 @@ from typing import Dict, Optional
 import yaml
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Header, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
+import lantern_env
 from audio_pipeline import AudioPipeline
 from config_manager import ConfigManager
-from streaming_manager import ConversationManager
+# streaming_manager (webrtcvad, pytz) is imported only when a client asks for streaming mode,
+# so installs without those packages (Lantern) still start.
 
 # Setup logging
 logging.basicConfig(
@@ -42,6 +46,17 @@ app = FastAPI(
 # Configuration
 config_manager = ConfigManager()
 config = config_manager.load_config()
+LANTERN = lantern_env.lantern_mode()
+
+if LANTERN and not any(getattr(h, "_harvey_lantern", False) for h in logging.getLogger().handlers):
+    # Lantern: log to $LANTERN_DATA/logs/harvey-io.log as well as the console.
+    import logging.handlers
+    _fh = logging.handlers.RotatingFileHandler(config['logging']['file'],
+                                               maxBytes=config['logging'].get('max_size', 10485760),
+                                               backupCount=config['logging'].get('backup_count', 5))
+    _fh.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
+    _fh._harvey_lantern = True
+    logging.getLogger().addHandler(_fh)
 
 # CORS middleware
 app.add_middleware(
@@ -77,6 +92,22 @@ def _client_allowed(host: Optional[str]) -> bool:
     return any(addr in net for net in _allowed_networks)
 
 
+# Lantern mode (bound to 127.0.0.1): also refuse requests whose Host header isn't this machine
+# (DNS rebinding) and requests/websockets sent from another website's page (Origin).
+_LANTERN_HOSTS = lantern_env.allowed_hosts(config['server']['port']) if LANTERN else None
+_LANTERN_ORIGINS = lantern_env.allowed_origins(config['server']['port']) if LANTERN else None
+
+
+def _lantern_request_allowed(scope) -> bool:
+    if not LANTERN:
+        return True
+    headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers") or []}
+    if headers.get("host", "").lower() not in _LANTERN_HOSTS:
+        return False
+    origin = headers.get("origin")
+    return origin is None or origin.lower() in _LANTERN_ORIGINS
+
+
 class NetworkAllowlistMiddleware:
     def __init__(self, app):
         self.app = app
@@ -84,8 +115,9 @@ class NetworkAllowlistMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] in ("http", "websocket"):
             host = (scope.get("client") or (None, None))[0]
-            if not _client_allowed(host):
-                logger.warning(f"Rejected {scope['type']} connection from {host} (not in allowed_networks)")
+            if not _client_allowed(host) or not _lantern_request_allowed(scope):
+                logger.warning(f"Rejected {scope['type']} connection from {host} "
+                               f"(not in allowed_networks, or foreign Host/Origin)")
                 if scope["type"] == "http":
                     await send({"type": "http.response.start", "status": 403,
                                 "headers": [(b"content-type", b"text/plain")]})
@@ -124,12 +156,12 @@ async def startup_event():
 
     logger.info("Starting Harvey Local Audio Server...")
 
-    # Generate API key if not set
+    # Generate API key if not set (never written to the log)
     if not config['server']['api_key']:
         api_key = secrets.token_urlsafe(32)
         config['server']['api_key'] = api_key
         config_manager.save_api_key(api_key)
-        logger.info(f"Generated new API key: {api_key}")
+        logger.info(f"Generated a new API key in {config_manager.api_key_file}")
 
     # Initialize audio pipeline
     try:
@@ -141,7 +173,11 @@ async def startup_event():
         raise
 
     logger.info(f"Server running on ws://{config['server']['host']}:{config['server']['port']}")
-    logger.info(f"API Key: {config['server']['api_key']}")
+    logger.info(f"API key file: {config_manager.api_key_file}")
+    if LANTERN:
+        logger.info(f"Lantern mode: data in {lantern_env.data_dir()}, "
+                    f"LLM {config['llm']['model']} at {config['llm']['base_url']}, "
+                    f"memory: {audio_pipeline.memory.describe()}")
 
 
 @app.on_event("shutdown")
@@ -161,12 +197,21 @@ async def shutdown_event():
     logger.info("Server shutdown complete")
 
 
+_API_KEY_LINE = re.compile(r"const API_KEY = '[^'\n]*';")
+
+
 @app.get("/")
 async def root():
-    """Serve the Harvey web interface"""
+    """Serve the Harvey web interface, with this server's API key filled in (so the page works
+    with no manual key step; only this machine / allowed networks can load it)."""
     html_path = Path(__file__).parent.parent / "harvey_io.html"
     if html_path.exists():
-        return FileResponse(html_path)
+        html = html_path.read_text(encoding="utf-8")
+        key = config['server'].get('api_key') or ''
+        if key:
+            literal = f"'{key}'" if re.fullmatch(r"[A-Za-z0-9_\-]+", key) else json.dumps(key)
+            html = _API_KEY_LINE.sub(lambda _m: f"const API_KEY = {literal};", html, count=1)
+        return HTMLResponse(html, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
     return {
         "name": "Harvey Local Audio Server",
         "version": "1.0.0",
@@ -193,16 +238,18 @@ async def health_check():
 
 async def _unload_ollama_models():
     """Ask Ollama to drop every loaded model from GPU/RAM (keep_alive=0)."""
-    import httpx
+    import aiohttp
     base_url = config.get('llm', {}).get('base_url', 'http://localhost:11434').rstrip('/')
     unloaded = []
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            loaded = (await client.get(f"{base_url}/api/ps")).json().get('models', [])
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as client:
+            async with client.get(f"{base_url}/api/ps") as resp:
+                loaded = (await resp.json()).get('models', [])
             names = {m['name'] for m in loaded}
             names.add(config.get('llm', {}).get('model', ''))
             for name in filter(None, names):
-                await client.post(f"{base_url}/api/generate", json={"model": name, "keep_alive": 0})
+                async with client.post(f"{base_url}/api/generate", json={"model": name, "keep_alive": 0}) as r:
+                    await r.read()
                 if name in {m['name'] for m in loaded}:
                     unloaded.append(name)
     except Exception as e:
@@ -277,7 +324,7 @@ async def history_session(session_id: str, authenticated: bool = Depends(verify_
 @app.get("/config")
 async def get_config(authenticated: bool = Depends(verify_api_key)):
     """Get current configuration (excluding sensitive data)"""
-    safe_config = config.copy()
+    safe_config = copy.deepcopy(config)  # (a shallow copy used to overwrite the real key)
     safe_config['server']['api_key'] = "***hidden***"
     return safe_config
 
@@ -371,6 +418,7 @@ async def websocket_audio_endpoint(websocket: WebSocket, api_key: str = None):
 
                 if message_type == 'start_streaming':
                     # Enter continuous streaming mode
+                    from streaming_manager import ConversationManager
                     streaming_mode = True
                     conversation_manager = ConversationManager(websocket, audio_pipeline)
                     logger.info(f"Connection {conn_id} entered streaming mode")
@@ -607,7 +655,7 @@ def main():
 
     # Run on plain HTTP/WS by default - works in all browsers with no warnings.
     # SSL is only used if HARVEY_SSL=1 is set in the environment (e.g. for remote access).
-    use_ssl = os.environ.get("HARVEY_SSL", "").strip() == "1"
+    use_ssl = os.environ.get("HARVEY_SSL", "").strip() == "1" and not LANTERN
 
     if use_ssl:
         project_root = Path(__file__).parent.parent
@@ -617,7 +665,7 @@ def main():
         if os.path.exists(ssl_keyfile) and os.path.exists(ssl_certfile):
             logger.info("SSL mode enabled - running on HTTPS/WSS")
             uvicorn.run(
-                "main:app",
+                app,
                 host=config['server']['host'],
                 port=config['server']['port'],
                 log_level=config['logging']['level'].lower(),
@@ -632,7 +680,7 @@ def main():
     if not use_ssl:
         logger.info("Running on HTTP/WS (local mode)")
         uvicorn.run(
-            "main:app",
+            app,
             host=config['server']['host'],
             port=config['server']['port'],
             log_level=config['logging']['level'].lower(),

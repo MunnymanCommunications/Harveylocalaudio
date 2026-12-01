@@ -57,3 +57,6 @@ ssl/
 
 # Harvey personal memory (never commit)
 backend/harvey_memory.json
+
+# Lock file next to the shared memory JSON (Harvey iO + Harvey Voice)
+backend/harvey_memory.json.lock

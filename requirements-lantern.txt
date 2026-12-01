@@ -1,0 +1,64 @@
+# Harvey iO, Lantern Harvey (offline flash-drive install). Python 3.12, wheels only:
+#   pip install --no-index --find-links <drive wheels dir> -r requirements-lantern.txt
+# Only what the Lantern path imports: FastAPI server, faster-whisper STT (CTranslate2, CPU int8, no
+# torch), Piper TTS, Ollama over HTTP (aiohttp), psutil. Not needed here: torch, openai-whisper,
+# librosa, soundfile, ollama, webrtcvad, pytz (backend/requirements.txt is the full GPU setup).
+#
+# Every pin has a cp312 / abi3 / py3 wheel for manylinux x86_64 (glibc >= 2.28), macOS 11+ arm64 and
+# macOS 11+ x86_64 (checked with pip download --only-binary=:all: --python-version 3.12 per platform).
+# The web-stack pins match Nexus-platform lantern/nexus/requirements.txt, so Harvey iO and Lantern
+# Nexus install into the same Python without conflicts.
+
+# --- web server (shared pins with Lantern Nexus) ---
+fastapi==0.109.0
+uvicorn==0.27.0
+websockets==12.0
+starlette==0.35.1
+pydantic==2.5.3
+pydantic_core==2.14.6
+annotated-types==0.7.0
+typing_extensions==4.15.0
+anyio==4.12.0
+sniffio==1.3.1
+idna==3.11
+h11==0.16.0
+click==8.3.1
+certifi==2025.11.12
+numpy==1.26.3
+
+# --- app ---
+PyYAML==6.0.2
+psutil==6.1.1
+aiohttp==3.11.11
+aiohappyeyeballs==2.7.1
+aiosignal==1.4.0
+attrs==26.1.0
+frozenlist==1.8.0
+multidict==6.9.1
+propcache==0.5.4
+yarl==1.25.1
+
+# --- speech to text: faster-whisper (PyAV decodes the browser's WebM/Opus or MP4/AAC) ---
+faster-whisper==1.1.1
+ctranslate2==4.6.0
+av==13.1.0
+onnxruntime==1.19.2
+tokenizers==0.21.0
+huggingface-hub==0.27.1
+requests==2.32.3
+urllib3==2.8.0
+charset_normalizer==3.5.3
+filelock==4.3.2
+fsspec==2026.9.0
+packaging==26.4
+tqdm==4.70.1
+setuptools==84.2.1
+coloredlogs==15.0.1
+humanfriendly==10.0
+flatbuffers==25.12.19
+protobuf==7.36.2
+sympy==1.14.0
+mpmath==1.3.0
+
+# --- text to speech ---
+piper-tts==1.3.0
