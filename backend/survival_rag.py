@@ -5,11 +5,33 @@ Reduces hallucinations by grounding AI responses in real survival manuals
 
 import logging
 import json
+import math
+import os
+import re
+from collections import Counter
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import pickle
 
 logger = logging.getLogger(__name__)
+
+
+_STOP = frozenset("""a about above after again all also am an and any are as at be because been before being below between both but by
+can could did do does doing down during each few for from further get got had has have having he her here hers him his how i if in
+into is it its just me more most my no nor not now of off on once only or other our out over own same she should so some such than
+that the their them then there these they this those through to too under until up very was we were what when where which while who
+whom why will with would you your yours im ive dont cant wont thats youre theyre please help need want really""".split())
+
+
+def _stem(w: str) -> str:
+    for suf in ("ing", "ies", "ed", "es", "s"):
+        if len(w) > len(suf) + 3 and w.endswith(suf):
+            return w[: -len(suf)] + ("y" if suf == "ies" else "")
+    return w
+
+
+def _tokens(text: str):
+    return [_stem(w) for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in _STOP and len(w) > 1]
 
 
 class SurvivalRAG:
@@ -86,8 +108,9 @@ class SurvivalRAG:
 
         logger.info(f"Total survival knowledge chunks: {len(self.documents)}")
 
-        # Save index
-        self._save_index()
+        # Save index (not in the Lantern edition: its app folder is read-only by design and the JSON loads instantly)
+        if not os.environ.get('LANTERN_HOME') and not os.environ.get('LANTERN_DATA'):
+            self._save_index()
 
     def _save_index(self):
         """Save built index for faster loading"""
@@ -103,58 +126,55 @@ class SurvivalRAG:
         except Exception as e:
             logger.error(f"Could not save index: {e}")
 
-    def search(self, query: str, top_k: int = 3) -> List[Dict[str, Any]]:
+    def _prepare(self):
+        """Per-card weighted word counts and document frequencies (cheap: a few dozen to a few thousand cards)."""
+        if getattr(self, "_prepared_for", None) == len(self.documents):
+            return
+        self._weighted = []
+        df = Counter()
+        for doc in self.documents:
+            w = Counter()
+            for tok in _tokens(doc.get("title", "")):
+                w[tok] += 3.0
+            for tok in _tokens(doc.get("keywords", "")):
+                w[tok] += 4.0
+            for tok in _tokens(doc.get("content", "")):
+                w[tok] += 1.0
+            self._weighted.append(w)
+            df.update(w.keys())
+        n = max(1, len(self.documents))
+        self._idf = {t: math.log(1 + (n - c + 0.5) / (c + 0.5)) for t, c in df.items()}
+        self._prepared_for = len(self.documents)
+
+    def search(self, query: str, top_k: int = 3, min_score: float = 4.0) -> List[Dict[str, Any]]:
         """
-        Search survival manuals for relevant information
-
-        Args:
-            query: User's question or topic
-            top_k: Number of top results to return
-
-        Returns:
-            List of relevant manual chunks with metadata
+        Find the cards that best match a question. Words are lower-cased, filler words are dropped, word endings are
+        trimmed (bleeding, bleeds -> bleed), and title / keyword matches count for more than body matches.
+        Returns [] when nothing matches well enough, so unrelated chat is never given reference material.
         """
         if not self.documents:
             return []
-
-        # Simple keyword-based search (fast, no ML needed)
-        query_lower = query.lower()
-        query_words = set(query_lower.split())
-
-        scored_docs = []
-        for doc in self.documents:
-            content = doc.get('content', '').lower()
-            title = doc.get('title', '').lower()
-
-            # Calculate relevance score
-            score = 0
-
-            # Exact phrase match
-            if query_lower in content or query_lower in title:
-                score += 10
-
-            # Word matches in content
-            content_words = set(content.split())
-            common_words = query_words & content_words
-            score += len(common_words)
-
-            # Title matches are worth more
-            title_words = set(title.split())
-            title_matches = query_words & title_words
-            score += len(title_matches) * 3
-
-            if score > 0:
-                scored_docs.append({
+        self._prepare()
+        q = [t for t in _tokens(query)]
+        if not q:
+            return []
+        scored = []
+        for doc, w in zip(self.documents, self._weighted):
+            score = 0.0
+            for tok in set(q):
+                tf = w.get(tok, 0.0)
+                if tf:
+                    score += self._idf.get(tok, 1.0) * (tf / (tf + 2.0)) * 3.0
+            if score >= min_score:
+                scored.append({
                     'content': doc.get('content', ''),
                     'title': doc.get('title', ''),
                     'manual': doc.get('manual', 'Unknown'),
                     'page': doc.get('page'),
-                    'score': score
+                    'score': round(score, 2),
                 })
-
-        # Sort by score and return top k
-        scored_docs.sort(key=lambda x: x['score'], reverse=True)
-        return scored_docs[:top_k]
+        scored.sort(key=lambda x: x['score'], reverse=True)
+        return scored[:top_k]
 
     def augment_prompt(
         self,
@@ -174,42 +194,27 @@ class SurvivalRAG:
             Enhanced system prompt with survival knowledge context
         """
         # Search for relevant manual content
-        relevant_docs = self.search(user_query, top_k=3)
+        relevant_docs = self.search(user_query, top_k=2)
 
         if not relevant_docs:
-            # No relevant survival knowledge found
             if ultra_low_latency:
                 return system_prompt + "\n\nIMPORTANT: Give a concise 1-2 sentence answer. Be brief and direct."
             return system_prompt
 
-        # Build RAG context
-        rag_context = "\n\n=== SURVIVAL KNOWLEDGE REFERENCE ===\n"
-        rag_context += "The following information is from verified survival and first-aid manuals:\n\n"
-
+        rag_context = "\n\nREFERENCE NOTES (reliable, from first-aid and survival guides):\n"
         for i, doc in enumerate(relevant_docs, 1):
-            rag_context += f"{i}. From '{doc['manual']}':\n"
-            rag_context += f"   {doc['content']}\n"
-            if doc.get('page'):
-                rag_context += f"   (Source: Page {doc['page']})\n"
-            rag_context += "\n"
+            rag_context += f"[{i}] {doc['title']}\n{doc['content']}\n\n"
+        rag_context += "END OF NOTES.\n"
 
-        rag_context += "=== END REFERENCE ===\n\n"
-
-        # Add instructions
         instructions = (
-            "Use the above survival manual excerpts to answer the question accurately. "
-            "If the manuals provide relevant information, cite them. "
-            "If the manuals don't cover the topic, say so and provide general knowledge. "
-            "Never make up medical or survival advice - lives depend on accuracy."
+            "Answer from the notes above. Give the most important action first, in plain words, then the next steps in order. "
+            "Use the exact numbers, doses and warnings in the notes; do not invent or change them. "
+            "If the notes do not cover the question, say what you are sure of and what you are not."
         )
-
         if ultra_low_latency:
-            instructions += "\n\nIMPORTANT: Give a concise 1-2 sentence answer. Emergency situation - be brief and direct."
+            instructions += " Emergency: be brief and direct."
 
-        # Combine everything
-        enhanced_prompt = system_prompt + "\n\n" + rag_context + instructions
-
-        return enhanced_prompt
+        return system_prompt + rag_context + instructions
 
     def get_manual_list(self) -> List[str]:
         """Get list of available survival manuals"""

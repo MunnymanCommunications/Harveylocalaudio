@@ -17,8 +17,8 @@ In Lantern mode Harvey iO:
 |---|---|---|
 | Bind | `0.0.0.0:8765` + network allowlist | `127.0.0.1:8771`, loopback only, `Host` and `Origin` must be this machine (blocks DNS rebinding and other websites) |
 | Speech to text | openai-whisper (PyTorch, CUDA) | faster-whisper (CTranslate2, CPU int8, ≤4 threads), model from `WHISPER_MODEL_DIR` |
-| Browser audio decode | soundfile → PyAV → librosa | stdlib `wave` for 16-bit WAV, else PyAV (FFmpeg in the wheel) decodes and resamples to 16 kHz |
-| Text to speech | Piper, bundled Joe voice | Piper (`piper-tts` 1.3.0), voice from `PIPER_VOICE` |
+| Browser audio decode | soundfile → PyAV → librosa | The page records 16 kHz WAV itself (`vendor/pcm-recorder.js`, `HARVEY_CAPTURE=wav`, the Lantern default); the server reads WAV with the stdlib and resamples with numpy. **No PyAV/FFmpeg on the drive.** Where PyAV is installed (development), WebM/MP4 are decoded by the `av_worker.py` helper process |
+| Text to speech | Piper, bundled Joe voice | Piper (`piper-tts` 1.3.0, GPL), voice from `PIPER_VOICE`. Run as a **separate process** (`piper_worker.py`) so Harvey iO (MIT) never links GPL code |
 | LLM | Ollama `localhost:11434` | Ollama at `OLLAMA_HOST` (`127.0.0.1:11435`), model `LANTERN_LLM_MODEL`; no "smart" model |
 | Memory | `backend/harvey_memory.json` (shared with Harvey Voice) | Lantern Nexus REST at `LANTERN_NEXUS_URL`; JSON fallback in the data dir |
 | Writes | `backend/` and `~/.harvey/` | only `$LANTERN_DATA/harvey-io/` and `$LANTERN_DATA/logs/` (the app dir can be read-only) |
@@ -139,3 +139,19 @@ Harvey iO and unloads the Ollama model.
   pre-built (Lantern never writes into the app dir).
 - Verified on Linux x86_64 (offline venv from the wheel dir, real Lantern Nexus, Ollama, faster-whisper
   base, Piper). macOS is resolved (wheels exist) but has not been run on a Mac.
+
+## Licensing structure (why there are helper processes)
+
+Selling Lantern Harvey means every piece must be redistributable. Two parts are GPL: Piper (and the espeak-ng
+library inside it) and the FFmpeg bundled in PyAV wheels. Harvey iO stays MIT by never importing them:
+
+- `backend/piper_worker.py` (GPL-3.0-or-later, the only file that imports `piper`) is started by
+  `tts_engine_local.py` and spoken to over a pipe. `worker_pipe.py` holds the shared plumbing.
+- `backend/av_worker.py` (GPL-3.0-or-later, the only file that imports `av`) does the same for audio decoding, via
+  `audio_decode.py`. It is only used where PyAV is installed; the Lantern drive does not contain PyAV at all
+  (`requirements-lantern.txt` omits it, the installer uses `--no-deps`, and `lantern_env.install_av_stand_in()` covers
+  faster-whisper's `import av`). The page records WAV, so nothing needs decoding.
+- Tests enforce this: `tests/test_piper_worker.py` and `tests/test_audio_decode.py` fail if any other Harvey module
+  imports `piper` or `av`.
+- The drive builder (`Nexus-platform/lantern/drive/builder/legal.py`) fails the build if an FFmpeg/GPL codec library
+  appears in any wheel, and ships the Piper and espeak-ng source under `payload/source/`.

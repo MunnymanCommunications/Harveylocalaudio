@@ -21,6 +21,8 @@ Environment variables
   HARVEY_STT_THREADS  CPU threads for faster-whisper (default min(4, cores))
   PIPER_VOICE         Piper .onnx voice (its .onnx.json must sit next to it)
   LANTERN_NEXUS_URL   Lantern Nexus REST base URL -> memories live in Lantern Nexus
+  LANTERN_EDITION     which edition's instructions to use (backend/prompts/<edition>.txt), default 'ember'
+  HARVEY_SYSTEM_PROMPT_FILE  use this file as Harvey's instructions instead
 """
 
 import logging
@@ -148,13 +150,18 @@ def apply_env(config: Dict[str, Any]) -> Dict[str, Any]:
         tts["engine"] = "piper"
         logs = logs_dir()
         config.setdefault("logging", {})["file"] = str(logs / "harvey-io.log")
-        # The survival index is only used if it was shipped pre-built (never written into the app dir).
+        # The reference library (backend/survival_manuals/*.json) is loaded straight from the app folder; nothing is
+        # written there. Off only if there are no cards at all.
         rag = config.setdefault("survival_rag", {})
         manuals = Path(rag.get("manuals_dir", "survival_manuals"))
         if not manuals.is_absolute():
             manuals = BACKEND_DIR / manuals
         rag["manuals_dir"] = str(manuals)
-        rag["enabled"] = bool(rag.get("enabled")) and (manuals / "survival_index.pkl").exists()
+        rag["enabled"] = bool(rag.get("enabled", True)) and (any(manuals.glob("*.json")) or (manuals / "survival_index.pkl").exists())
+        # The edition's own instructions (the repository's config.yaml prompt is a personal one and never used here).
+        prompt_file = Path(env.get("HARVEY_SYSTEM_PROMPT_FILE") or BACKEND_DIR / "prompts" / f"{env.get('LANTERN_EDITION') or 'ember'}.txt")
+        if prompt_file.is_file():
+            config.setdefault("conversation", {})["system_prompt"] = prompt_file.read_text(encoding="utf-8").strip()
         # Nothing reaches the internet (Hugging Face etc.) unless the user turns sync on in Nexus.
         env.setdefault("HF_HUB_OFFLINE", "1")
         env.setdefault("TRANSFORMERS_OFFLINE", "1")
@@ -176,3 +183,26 @@ def apply_env(config: Dict[str, Any]) -> Dict[str, Any]:
     if tts.get("voice_path"):
         tts["voice"] = Path(tts["voice_path"]).stem
     return config
+
+
+def install_av_stand_in() -> bool:
+    """The Lantern edition ships without PyAV (it bundles FFmpeg with GPL parts and codec patents). faster-whisper
+    still does `import av` at start-up, though it only uses it to decode audio FILES, which Harvey never asks it to
+    do (the page records WAV and Harvey passes raw samples). Put a harmless stand-in in place so the import works
+    and anything that actually tries to decode with it gets a clear message. Returns True when it was needed."""
+    import importlib.util
+    import sys
+    import types
+
+    if "av" in sys.modules or importlib.util.find_spec("av") is not None:
+        return False
+    stand_in = types.ModuleType("av")
+    stand_in.__doc__ = "stand-in: PyAV/FFmpeg is not part of the Lantern edition"
+
+    def _missing(name: str):
+        raise ImportError(f"av.{name} is not available: the Lantern edition ships without FFmpeg (the page records WAV)")
+
+    stand_in.__getattr__ = _missing  # type: ignore[attr-defined]
+    stand_in.__lantern_stand_in__ = True  # type: ignore[attr-defined]
+    sys.modules["av"] = stand_in
+    return True

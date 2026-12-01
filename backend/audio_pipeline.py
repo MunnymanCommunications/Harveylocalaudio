@@ -394,6 +394,25 @@ class AudioPipeline:
                                f"({[c.get('topic') for c in forget_candidates]})")
         if remember_intent and "save_memory" not in used:
             logger.warning("User asked Harvey to remember something but the model did not call save_memory")
+            await self._save_memory_fallback(user_text)
+
+    async def _save_memory_fallback(self, user_text: str) -> None:
+        """The user asked Harvey to remember something, Harvey said he would, and the (small) model did not call
+        save_memory. Ask the model for a topic and a fact as JSON, so that what Harvey said is true."""
+        if not self.llm:
+            return
+        schema = {"type": "object", "properties": {"topic": {"type": "string"}, "fact": {"type": "string"}},
+                  "required": ["topic", "fact"]}
+        system = ("The user asked you to remember something. Reply with JSON only. topic: a short label of 2 to 4 words "
+                  "(for example 'dog name'). fact: the thing to remember as one complete short sentence, keeping every "
+                  "detail the user gave (for example 'The user's dog is a beagle named Max.').")
+        out = await self.llm.extract_json(system, user_text, schema)
+        topic, fact = str(out.get("topic", "")).strip()[:60], str(out.get("fact", "")).strip()[:400]
+        if not topic or not fact:
+            logger.warning("Memory fallback: could not extract a topic and a fact")
+            return
+        result = await asyncio.to_thread(self.memory.remember, topic, fact)
+        logger.info(f"🧠 remember requested but the model didn't call save_memory; saved '{topic}' directly -> {result}")
 
     def _process_response_commands(self, response: str) -> str:
         """

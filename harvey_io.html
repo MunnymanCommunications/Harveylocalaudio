@@ -11,6 +11,7 @@
     <meta http-equiv="Expires" content="0">
     <!-- Pako compression library for audio decompression -->
     <script src="/vendor/pako.min.js"></script>
+    <script src="/vendor/pcm-recorder.js"></script>
     <style>
         * {
             margin: 0;
@@ -786,9 +787,37 @@
             max-width: 420px;
             line-height: 1.6;
         }
+    
+        /* Safety notice: appears when the conversation touches health, injury, medicine or danger */
+        #healthNotice {
+            display: none;
+            position: fixed;
+            left: 0; right: 0; bottom: 0;
+            z-index: 2000;
+            padding: 12px 52px 12px 18px;
+            background: #2a1d00;
+            border-top: 2px solid #ffc94a;
+            color: #ffe9b0;
+            font-family: -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            font-size: 14px;
+            line-height: 1.45;
+            box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.55);
+        }
+        #healthNotice strong { color: #ffc94a; }
+        #healthNotice button {
+            position: absolute; right: 12px; top: 8px;
+            background: none; border: 1px solid #ffc94a; color: #ffc94a;
+            width: 30px; height: 30px; border-radius: 50%; cursor: pointer; font-size: 18px; line-height: 1;
+        }
+        #healthNotice button:hover { background: #ffc94a; color: #2a1d00; }
     </style>
 </head>
 <body>
+    <div id="healthNotice" role="alert" aria-live="polite">
+        <strong>Harvey can make mistakes.</strong> On health and safety questions a mistake can be life-threatening.
+        Use common sense, check important facts in the Field Guide or another source you trust, and get real help whenever it is available.
+        <button type="button" id="healthNoticeClose" aria-label="Dismiss this notice" title="Dismiss">&times;</button>
+    </div>
     <!-- Settings menu with kill switch -->
     <div class="settings-wrap" id="settingsWrap">
         <button class="settings-btn" id="settingsBtn" aria-label="Settings" aria-haspopup="true" aria-expanded="false">⚙</button>
@@ -894,6 +923,29 @@
     <script>
         // Configuration - Auto-detect WebSocket URL
         const API_KEY = 'MB8w2x1hGPRBVhZdnRvqJuBxnADUQjFc7GsqXEnJJ8w';
+        // How the microphone is recorded. The server fills in 'wav' for the Lantern edition (which ships without
+        // FFmpeg, so it cannot decode WebM/MP4); otherwise the placeholder stays and the browser's MediaRecorder is used.
+        const CAPTURE_MODE = '__HARVEY_CAPTURE__';
+        const USE_WAV = CAPTURE_MODE === 'wav' && !!window.PcmRecorder && PcmRecorder.supported();
+        const RecorderClass = USE_WAV ? PcmRecorder : MediaRecorder;
+
+        // The safety notice is on in the Lantern edition (the server fills in 'on'); otherwise the placeholder stays.
+        const SAFETY_NOTICE = '__HARVEY_SAFETY__' === 'on';
+        const HEALTH_WORDS = /\b(bleed\w*|blood|wound\w*|cut|gash|burn\w*|scald\w*|fractur\w*|broken|bone|splint\w*|sprain\w*|cpr|resuscitat\w*|breath\w*|chok\w*|unconscious|collaps\w*|faint\w*|poison\w*|overdos\w*|dose|dosage|mg|medicin\w*|medicat\w*|antibiotic\w*|amoxicillin|infect\w*|pus|snake\w*|bit(e|ten)|sting\w*|allerg\w*|anaphyla\w*|heart|chest pain|stroke|seizure\w*|hypotherm\w*|frostbit\w*|heat ?stroke|dehydrat\w*|pregnan\w*|labou?r|childbirth|birth|injur\w*|pain|sick|vomit\w*|diarrh\w*|fever|mushroom\w*|berries|poisonous|edible|tourniquet|drink(ing)? (the )?water|purify|first aid|emergency|dying|shock|concussion|asthma|diabet\w*|insulin|carbon monoxide|lightning|drown\w*|shiver\w*|confus\w*|freez\w*|numb|dizz\w*|safe to (drink|eat)|safe water|water safe|unsafe|rescue|survival|survive|starv\w*)\b/i;
+        let healthNoticeHiddenAt = 0;
+        function maybeShowHealthNotice(text) {
+            if (!SAFETY_NOTICE || !text || !HEALTH_WORDS.test(String(text))) return;
+            if (Date.now() - healthNoticeHiddenAt < 5 * 60 * 1000) return;      // dismissed in the last 5 minutes
+            const el = document.getElementById('healthNotice');
+            if (el) el.style.display = 'block';
+        }
+        document.addEventListener('DOMContentLoaded', () => {
+            const close = document.getElementById('healthNoticeClose');
+            if (close) close.addEventListener('click', () => {
+                healthNoticeHiddenAt = Date.now();
+                document.getElementById('healthNotice').style.display = 'none';
+            });
+        });
 
         // Auto-detect WebSocket protocol and host from page URL
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -1179,6 +1231,7 @@
                         }
                         else if (message.type === 'transcription') {
                             console.log('Transcription:', message.text);
+                            maybeShowHealthNotice(message.text);
                             statusMessage.textContent = 'GENERATING RESPONSE...';
                             if (!isVoiceMode) {
                                 addChatMessage('user', `🎤 ${message.text}`);
@@ -1368,8 +1421,10 @@
                     mimeType = '';
                 }
 
+                if (USE_WAV) mimeType = 'audio/wav';
                 const recorderOptions = mimeType ? { mimeType } : {};
-                mediaRecorder = new MediaRecorder(stream, recorderOptions);
+                if (USE_WAV && audioContext) recorderOptions.audioContext = audioContext;   // reuse the page's unlocked context
+                mediaRecorder = new RecorderClass(stream, recorderOptions);
                 audioChunks = [];
 
                 mediaRecorder.ondataavailable = (event) => {
@@ -1542,8 +1597,10 @@
                     mimeType = '';
                 }
 
+                if (USE_WAV) mimeType = 'audio/wav';
                 const recorderOptions = mimeType ? { mimeType } : {};
-                mediaRecorder = new MediaRecorder(stream, recorderOptions);
+                if (USE_WAV && audioContext) recorderOptions.audioContext = audioContext;   // reuse the page's unlocked context
+                mediaRecorder = new RecorderClass(stream, recorderOptions);
                 audioChunks = [];
 
                 mediaRecorder.ondataavailable = (event) => {
@@ -1702,8 +1759,10 @@
                     mimeType = '';
                 }
 
+                if (USE_WAV) mimeType = 'audio/wav';
                 const recorderOptions = mimeType ? { mimeType } : {};
-                mediaRecorder = new MediaRecorder(stream, recorderOptions);
+                if (USE_WAV && audioContext) recorderOptions.audioContext = audioContext;   // reuse the page's unlocked context
+                mediaRecorder = new RecorderClass(stream, recorderOptions);
                 audioChunks = [];
 
                 mediaRecorder.ondataavailable = (event) => {
@@ -2445,6 +2504,7 @@
 
         // Add chat message
         function addChatMessage(sender, text, latency = null) {
+            if (sender === 'user') maybeShowHealthNotice(text);
             // Remove loading indicator
             const loadingMsg = document.getElementById('loadingMsg');
             if (loadingMsg) loadingMsg.remove();

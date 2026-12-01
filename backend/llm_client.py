@@ -31,6 +31,9 @@ class OllamaClient:
         self.stream = config.get('stream', False)
         self.num_ctx = config.get('num_ctx', 4096)
         self.num_gpu = config.get('num_gpu')
+        # Models such as Gemma 4 and Qwen 3.5 think before answering unless told not to, which adds seconds to every reply.
+        # Off by default; the thinking-mode feature turns it on per conversation (llm.think / set_thinking()).
+        self.think = bool(config.get('think', False))
 
         self.client = None
 
@@ -165,6 +168,7 @@ class OllamaClient:
             "tools": tools,
             "stream": True,
             "keep_alive": "30m",
+            "think": self.think,
             "options": {
                 "temperature": self.temperature,
                 "num_predict": self.max_tokens,
@@ -191,6 +195,30 @@ class OllamaClient:
                         yield "text", message["content"]
                     if message.get("tool_calls"):
                         yield "tool_calls", message["tool_calls"]
+
+    async def extract_json(self, system: str, user: str, schema: Dict[str, Any], model: Optional[str] = None,
+                           timeout: float = 60.0) -> Dict[str, Any]:
+        """One short, non-streamed call that must answer in JSON matching `schema` (Ollama structured output).
+        Used where a small model cannot be trusted to call a tool on its own. Returns {} on any failure."""
+        payload = {
+            "model": model or self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "stream": False,
+            "think": False,
+            "format": schema,
+            "options": {"temperature": 0, "num_predict": 200, "num_ctx": min(self.num_ctx, 2048)},
+        }
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
+                async with session.post(f"{self.base_url}/api/chat", json=payload) as resp:
+                    if resp.status != 200:
+                        return {}
+                    data = await resp.json()
+            out = json.loads((data.get("message") or {}).get("content") or "{}")
+            return out if isinstance(out, dict) else {}
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"extract_json failed: {e}")
+            return {}
 
     async def check_health(self) -> bool:
         """Check if Ollama server is healthy"""

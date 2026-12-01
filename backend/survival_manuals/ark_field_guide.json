@@ -1,0 +1,224 @@
+{
+  "name": "Ark Field Guide",
+  "description": "Short, practical first-aid and survival cards. Written in our own words from standard public guidance (US Army TC 4-02.1 First Aid, CDC, FEMA, NOAA, WHO, wilderness-medicine practice). STARTER EDITION: must be reviewed by a qualified wilderness-medicine professional before it is sold.",
+  "categories": [
+    "first aid",
+    "survival",
+    "water",
+    "shelter",
+    "fire",
+    "medical"
+  ],
+  "chunks": [
+    {
+      "title": "Severe bleeding from a leg or arm: stop it",
+      "keywords": "bleeding bleed blood cut chainsaw knife wound gash spurting hemorrhage tourniquet pressure artery leg arm",
+      "manual": "Ark Field Guide",
+      "content": "1. Press hard, straight down on the wound with the cleanest cloth, shirt or your hand. Do not let up. If blood soaks through, add more cloth on top; do not remove the first layer. Keep pressing for at least 10 minutes without peeking.\n2. If a limb wound is spurting, bright red, soaking cloth fast, or will not stop: put a tourniquet 5 to 7 cm (2 to 3 inches) ABOVE the wound, between the wound and the heart, never on a joint. Use a belt or strip of cloth at least 4 cm wide, twist it tight with a stick until the bleeding stops. It will hurt; that is normal. Write the time on the skin or a note.\n3. Once a tourniquet is on, do not loosen or remove it. Do not cover it.\n4. Deep wound in the groin, armpit or neck where a tourniquet will not fit: pack the wound full of cloth or gauze and press hard with both hands for at least 3 minutes.\n5. Lay the person down, raise their legs, keep them warm, and watch for shock (pale, cold, clammy, fast pulse, confused)."
+    },
+    {
+      "title": "Adult CPR: not breathing and no pulse",
+      "keywords": "cpr cardiac arrest collapsed not breathing no pulse unresponsive chest compressions heart stopped resuscitation unconscious",
+      "manual": "Ark Field Guide",
+      "content": "1. Check: tap and shout. If no response and not breathing normally (gasping does not count) start CPR now. Lay them on their back on a firm surface.\n2. Compressions: heel of one hand on the centre of the chest (lower half of the breastbone), other hand on top, arms straight. Push hard and fast: 5 to 6 cm (2 to 2.5 inches) deep, 100 to 120 per minute (about two per second). Let the chest come fully back up each time.\n3. After 30 compressions give 2 breaths: tilt head back, lift chin, pinch nose, blow for 1 second until the chest rises. If you are untrained or unwilling, do compressions only, without stopping.\n4. Keep going until they breathe, someone takes over, or you are too exhausted to continue. Swap with a helper every 2 minutes if you can.\n5. With no help reachable, it is reasonable to stop after about 30 minutes without any sign of life, except in cold water or hypothermia, drowning, or lightning, where you should keep going much longer.\n6. If an AED is available, turn it on and follow its voice."
+    },
+    {
+      "title": "Child and baby CPR",
+      "keywords": "cpr child baby infant toddler not breathing resuscitation kid drowned compressions",
+      "manual": "Ark Field Guide",
+      "content": "Child (1 year to puberty): use one or two hands on the centre of the chest, push down about 5 cm (one third of the chest depth), 100 to 120 per minute. Give 2 breaths after every 30 compressions. For a child or baby who collapsed from drowning or choking, give 5 rescue breaths first, then start compressions.\nBaby (under 1 year): lay on a firm surface. Use two fingers in the centre of the chest just below the nipple line. Push down about 4 cm (one third of the chest), 100 to 120 per minute. Cover the baby's mouth AND nose with your mouth and give small puffs, just enough to make the chest rise, 2 breaths after every 30 compressions.\nStart immediately. Do 2 minutes of CPR before you go for help if you are alone."
+    },
+    {
+      "title": "Choking: adult, child and baby",
+      "keywords": "choking choke cant breathe cant cough cant cry airway blocked heimlich back blows abdominal thrusts swallowed object food",
+      "manual": "Ark Field Guide",
+      "content": "Choking means the person cannot cough, speak or cry, may clutch the throat, and goes blue. Act immediately.\nAdult or child over 1 year: 1. Lean them forward and give up to 5 sharp back blows between the shoulder blades with the heel of your hand. 2. If still blocked, give up to 5 abdominal thrusts: stand behind, fist just above the belly button, other hand over it, pull sharply inward and upward. 3. Alternate 5 back blows and 5 thrusts until the object comes out. Pregnant or very large person: give chest thrusts instead of abdominal thrusts.\nBaby under 1 year: lay face down along your forearm, head lower than the body, support the jaw, give 5 back blows. Then turn face up and give 5 chest thrusts with two fingers on the lower half of the breastbone. Never do abdominal thrusts on a baby.\nIf they go limp: lay them down and start CPR; look in the mouth before each breath and remove an object only if you can see it. Alone and choking: thrust your belly hard against a chair back or table edge."
+    },
+    {
+      "title": "Snake bite",
+      "keywords": "snake bite bitten venom venomous rattlesnake viper cobra copperhead snakebite fang suck cut tourniquet",
+      "manual": "Ark Field Guide",
+      "content": "1. Move away from the snake. Keep calm and as still as you can; panic and walking speed the venom.\n2. Keep the bitten arm or leg still, at or slightly below the level of the heart. Take off rings, watches, bracelets and tight clothes now, before swelling starts.\n3. Wash the bite gently with water if available. Cover loosely with a clean dry cloth. Mark the edge of any swelling with a pen and the time, and re-mark every 30 minutes.\n4. DO NOT cut the bite, DO NOT suck out venom, DO NOT put on ice, DO NOT use a tourniquet, DO NOT give alcohol or electric shocks. They all make things worse.\n5. Pressure bandage: only for snakes whose venom attacks the nerves (cobras, coral snakes, most Australian snakes). Wrap an elastic or cloth bandage firmly like a sprain from the bite up the whole limb and splint the limb so it cannot move. For rattlesnakes and other pit vipers do not use a tight bandage.\n6. Get to help by carrying the person or having them walk very slowly, resting often. Note the symptoms and times."
+    },
+    {
+      "title": "Burns: first aid",
+      "keywords": "burn burned scald stove hot water fire blister butter ice oil first aid skin chemical burn hand",
+      "manual": "Ark Field Guide",
+      "content": "1. Stop the burning: move away from the heat, put out flames, take off burnt or wet clothing and jewellery near the burn (do not pull off anything stuck to the skin).\n2. Cool the burn under cool running water for 20 minutes. Use clean cool water, not ice or ice water. This works up to 3 hours after the burn.\n3. Do NOT put butter, oil, toothpaste, flour or ice on it. They trap heat or damage skin.\n4. Cover loosely with clean plastic wrap (cling film), a clean plastic bag, or a clean non-fluffy dry cloth. Do not pop blisters.\n5. Pain: ibuprofen or paracetamol (acetaminophen) at the usual dose.\nSerious burns (bigger than the person's palm, on the face, hands, feet, genitals or a joint, white or leathery, electrical, or chemical): cool for 20 minutes, cover, keep the person warm, give sips of water if awake, and treat for shock.\nChemical burns: brush off dry powder first, then flush with plenty of water for 20 minutes or more."
+    },
+    {
+      "title": "Hypothermia: cold, shivering, confused",
+      "keywords": "hypothermia cold freezing shivering confused clumsy slurred exposure cold water warm hypothermic minus winter snow",
+      "manual": "Ark Field Guide",
+      "content": "Signs: shivering, clumsy hands, mumbling, apathy, bad decisions. Shivering that STOPS with a drowsy or confused person means severe hypothermia and is life-threatening.\n1. Get out of wind, rain and snow. Insulate from the ground (pad, branches, packs, rope coil).\n2. Remove wet clothing and put on dry layers. Wrap in sleeping bag, blankets, coats; cover the head and neck. A plastic sheet or bag around the outside layer stops heat loss.\n3. Add gentle heat to the chest, neck, armpits and groin: warm (not hot) water bottles, hot packs or a warm body in the same bag. Not directly on bare skin if very hot.\n4. If awake and able to swallow, give warm sweet drinks and food. No alcohol or caffeine.\n5. Handle gently; rough movement can trigger a heart rhythm problem. Do not rub arms and legs.\n6. Severe (not shivering, drowsy): keep lying flat, keep warming, check breathing. If they stop breathing, start CPR and keep going; cold people can be revived after long periods."
+    },
+    {
+      "title": "Frostbite",
+      "keywords": "frostbite frozen fingers toes nose ears white waxy numb cold injury frostnip freezing",
+      "manual": "Ark Field Guide",
+      "content": "Signs: skin cold, numb, white, grey or waxy and hard. Frostnip is milder and goes red with warming.\n1. Get out of the cold and get the person warm overall first (see hypothermia).\n2. Do not rub or massage the frozen skin and do not use direct fire, a heater or a hot water bottle; numb skin burns easily.\n3. Only rewarm if there is no risk of it freezing again. Put the part in warm (not hot) water, 37 to 39 degrees C (98 to 102 F), for about 30 minutes until the skin is soft and red or purple. It will hurt badly.\n4. Dress loosely with dry gauze or cloth, with cloth between fingers or toes. Do not pop blisters. Raise the part.\n5. If refreezing is possible, it is better to leave it frozen and keep it protected until you reach safety than to thaw and refreeze. Walking on frozen feet is possible if you must, but do not walk on them after they have thawed.\n6. Ibuprofen helps."
+    },
+    {
+      "title": "Heat exhaustion and heat stroke",
+      "keywords": "heat stroke heatstroke heat exhaustion overheated hot sun dehydrated collapse confused sweating desert summer cramps",
+      "manual": "Ark Field Guide",
+      "content": "Heat exhaustion: heavy sweating, weakness, headache, nausea, dizziness, cool damp skin. Move to shade or a cool spot, lie down with legs raised, loosen or remove extra clothing, cool with wet cloths and fanning, and sip water with a pinch of salt or electrolytes. Rest several hours.\nHeat stroke (an emergency): confusion, odd behaviour, fainting or seizure, hot skin (dry or wet), body temperature above 40 C (104 F). Cool them as fast as possible: best is to immerse the body up to the neck in cold water; otherwise soak the clothes and skin with cold water and fan hard, and place cold packs or wet cloths on the neck, armpits and groin. Keep cooling until they are alert and cool to the touch. Do not give drinks if they are not fully awake."
+    },
+    {
+      "title": "Dehydration, thirst, and how long you can go without water",
+      "keywords": "dehydration water thirsty drink how much water days without water urine thirst dehydrated rehydration salts oral how long without water survive days go without drink nothing",
+      "manual": "Ark Field Guide",
+      "content": "A resting adult needs about 2 to 3 litres a day in mild weather and 4 to 6 litres or more in heat or hard work. People can last roughly 3 days without any water, less in heat.\nDark urine, headache, dizziness, dry mouth and no urine mean dehydration. Treat by resting in the shade and drinking small sips often. Make rehydration drink: 1 litre of clean water + 6 level teaspoons of sugar + half a level teaspoon of salt.\nDo not drink seawater, urine, alcohol or water with dead animals nearby. Ration sweat, not water: rest in shade in the hot part of the day, travel at night or morning, and drink when thirsty rather than saving it."
+    },
+    {
+      "title": "Making water safe to drink (no fuel, no filter)",
+      "keywords": "water purify purification safe drink creek stream river boil bleach iodine filter no fuel solar disinfect clean drinking germs",
+      "manual": "Ark Field Guide",
+      "content": "Step 1: take the clearest water you can, let it settle, and strain it through a cloth. This improves every method below.\nBest: boil it. A rolling boil for 1 minute (3 minutes above 2,000 metres / 6,500 feet), then cool. Making a fire to boil water is worth doing.\nNo fuel: use plain household bleach (5 to 9 percent sodium hypochlorite, no scents or additives). Add 2 drops per litre (8 drops per gallon) of clear water, or 4 drops per litre if cloudy or very cold. Stir, wait 30 minutes (60 if cold or cloudy); it should smell faintly of chlorine. Iodine or chlorine tablets: follow the packet.\nSunlight (SODIS): fill clear plastic (PET) bottles, shake, lay them in full sun for 6 hours (2 days if cloudy). Only works on fairly clear water.\nA ceramic or hollow-fibre filter removes bacteria and parasites but not all viruses.\nOther sources: rain collected in clean containers, dew on cloth, melted snow (melt it, never eat snow to stay hydrated in cold). Avoid water near mines, dead animals or with an oily smell."
+    },
+    {
+      "title": "Starting a fire when everything is wet",
+      "keywords": "fire start wet rain damp tinder kindling matches lighter firewood fatwood birch bark campfire ferro rod",
+      "manual": "Ark Field Guide",
+      "content": "Wet weather fires are possible; the dry material is on the inside and under cover.\n1. Pick a spot sheltered from wind and rain, and build a platform of sticks or bark so the fire is not on wet ground.\n2. Collect three sizes before you light anything: tinder (hair-thin, fluffy and dry), kindling (pencil-thin sticks) and fuel (wrist-thick and bigger). Have much more than you think you need.\n3. Where to find dry material: dead standing branches (dry inside, snap them), the lower dead twigs of pine and spruce, birch bark (burns even wet), resin-rich fatwood (pine stump or branch base), inner bark, dry grass or moss under logs, overhangs and rocks. Split wet logs and use the dry core; shave feather sticks (curled shavings) from dry-inside sticks.\n4. Light the tinder with a lighter, match, ferro rod, or sunlight through a lens. Add the thinnest kindling gradually, keep air flowing, then add bigger pieces.\n5. Keep spare dry tinder in a pocket or plastic bag. Dry wet wood by the fire before adding it."
+    },
+    {
+      "title": "Emergency shelter and staying warm",
+      "keywords": "shelter build lean-to debris hut tent cold night sleeping warm snow insulation survival hut wind rain bivouac",
+      "manual": "Ark Field Guide",
+      "content": "Cold, wind and wet kill faster than hunger. Priorities in order: air, shelter and warmth, water, food (the rule of 3s: 3 minutes without air, 3 hours without shelter in harsh weather, 3 days without water, 3 weeks without food).\n1. Choose a spot out of the wind, away from valley floors (cold air pools), flood paths, and dead branches or leaning trees above.\n2. Insulate from the ground first: a thick layer (30 cm / 1 foot) of dry leaves, pine boughs, grass or a pad. Ground cold steals more heat than air.\n3. Keep it small; your body heat warms a small space. A lean-to: lay a ridge pole against a tree or rocks, lean sticks along one side, cover with branches, bark, leaves or a tarp, and pile debris 30 cm thick. Face the opening away from the wind.\n4. In snow: dig a snow trench or tree-well shelter, insulate the floor, and keep an air hole.\n5. Hot desert: shelter from sun in the day, shade above the ground, and move at night."
+    },
+    {
+      "title": "Broken bones: splinting",
+      "keywords": "fracture broken bone splint splinting deformity sling arm leg break broke bone swelling cant move",
+      "manual": "Ark Field Guide",
+      "content": "Signs: severe pain, swelling, deformity, cannot use it, grating, sometimes bone through the skin.\n1. Stop bleeding first with direct pressure (not on a protruding bone). Cover an open wound with a clean dressing; do not push bone back in.\n2. Do not straighten it unless the hand or foot below is cold, blue and has no pulse; then use gentle steady pulling in line to realign.\n3. Splint the injury in the position found, including the joints above and below: use a rigid padded object (board, sticks, rolled sleeping pad or clothing). Tie with cloth strips firm but not tight, above and below the break, never over it.\n4. Before and after splinting check the fingers or toes for warmth, colour, feeling and movement. If they go cold, pale, numb or tingly, loosen the wraps.\n5. Arm: sling and bind it to the chest. Leg: bind it to the other leg with padding between. Raise the injury and cool with a wrapped cold pack for 15 to 20 minutes.\n6. Suspected neck or back injury: do not move them unless in danger; support the head and neck."
+    },
+    {
+      "title": "Sprained or injured ankle, cannot walk, far from help",
+      "keywords": "ankle sprain twisted swollen cannot walk weight limp foot injury remote hiking crutch rice sprained",
+      "manual": "Ark Field Guide",
+      "content": "1. Stop moving. Take your weight off it. Leave the boot on for support unless the foot is cold, numb or blue, or swelling is cutting off circulation.\n2. Check: can you take four steps? Is there pain over the bone itself, or deformity? If you cannot take four steps or the bone is tender, treat it as a fracture and splint it (see broken bones).\n3. Rest, cool (a wrapped cold pack, a cold stream, or snow in a cloth for 15 to 20 minutes every few hours), firm wrap with an elastic bandage or cloth (not tight), and raise it above the heart when resting.\n4. Make a crutch from a forked branch padded with cloth, or use a trekking pole; move in short hops.\n5. If you must walk out, keep the boot laced firmly and wrap the ankle. If you cannot and help may come, stay put, make yourself visible (see signalling), and keep warm and hydrated.\n6. Pain: ibuprofen or paracetamol (acetaminophen)."
+    },
+    {
+      "title": "Shock (not enough blood flow)",
+      "keywords": "shock pale cold clammy fast pulse weak faint blood loss lie down raise legs collapse",
+      "manual": "Ark Field Guide",
+      "content": "Signs: pale or grey, cold and clammy skin, fast weak pulse, fast breathing, thirst, anxiety, confusion, faintness. Common after bleeding, burns, severe injury and allergic reactions.\n1. Fix the cause first: stop bleeding, treat the injury.\n2. Lay them flat and raise the legs about 30 cm (12 inches), unless that hurts, or they have a leg, head, neck or back injury, or trouble breathing; then keep them in the most comfortable position.\n3. Keep them warm: cover them and insulate from the ground. Loosen tight clothes.\n4. Reassure them, stay with them, check breathing and pulse every few minutes.\n5. If they are awake and alert, small sips of water are fine. No food. If they stop breathing, start CPR."
+    },
+    {
+      "title": "Severe allergic reaction (anaphylaxis)",
+      "keywords": "anaphylaxis allergic reaction allergy sting bee wasp peanut swelling throat hives epinephrine epipen wheeze antihistamine",
+      "manual": "Ark Field Guide",
+      "content": "Signs after a sting, bite, food or medicine: swelling of lips, face or throat, hives, wheezing or trouble breathing, dizziness or fainting, vomiting.\n1. Use an epinephrine (adrenaline) auto-injector at once: into the outer middle thigh, through clothing if needed, hold 3 to 10 seconds. Adult dose is 0.3 mg; child 0.15 mg.\n2. Lay them flat with legs raised, or sitting up if they struggle to breathe. Do not let them stand or walk.\n3. If there is no better after 5 to 15 minutes give a second dose if you have one.\n4. Antihistamine (for example diphenhydramine 25 to 50 mg for an adult) helps itching and hives but does not treat a closing throat. If they have an asthma inhaler and are wheezing, use it.\n5. Remove a bee stinger by scraping it off sideways.\n6. Watch them for at least 4 to 6 hours because symptoms can come back. Start CPR if they stop breathing."
+    },
+    {
+      "title": "Heart attack: chest pain",
+      "keywords": "heart attack chest pain pressure left arm jaw numb sweating aspirin angina cardiac myocardial short of breath",
+      "manual": "Ark Field Guide",
+      "content": "Signs: pressure, squeezing or heaviness in the chest that may spread to the left arm, jaw, neck or back; sweating, nausea, shortness of breath, grey skin, a sense of doom. Women and older people may have milder or different signs.\n1. Stop all activity. Sit down, half upright, with knees bent, and keep as calm as possible.\n2. Chew one adult aspirin (300 to 325 mg; or four 81 mg low-dose tablets) and swallow it, unless allergic or told not to take it.\n3. If the person has their own prescribed nitroglycerin tablet or spray, use it as directed.\n4. Loosen tight clothes. Do not let them walk or drive. Keep warm.\n5. Stay with them, be ready to start CPR if they collapse and stop breathing. If an AED is available, bring it close."
+    },
+    {
+      "title": "Stroke: face, arm, speech",
+      "keywords": "stroke face drooping arm weakness slurred speech sudden confusion fast numbness one side paralysis brain",
+      "manual": "Ark Field Guide",
+      "content": "Use FAST: Face drooping on one side, Arm or leg weak or numb on one side, Speech slurred or confused, Time: note when it started. Also sudden severe headache, loss of vision, or loss of balance.\n1. Write down the time the signs began.\n2. Sit or lie them down with the head and shoulders slightly raised. Keep them calm and warm.\n3. Give nothing to eat or drink (swallowing may be unsafe). Do NOT give aspirin for a possible stroke.\n4. If they become drowsy, lay them on their side in the recovery position so they do not choke.\n5. Check breathing; start CPR if needed. Get to care as fast as possible: treatment works best in the first hours."
+    },
+    {
+      "title": "Cleaning a wound and treating infection",
+      "keywords": "wound infection infected antibiotic amoxicillin red streaks pus swelling clean irrigate cut abscess penicillin cephalexin doxycycline",
+      "manual": "Ark Field Guide",
+      "content": "Cleaning (do this early): stop the bleeding, wash your hands, then flush the wound with plenty of clean water, ideally 500 ml to 1 litre, squirted hard from a bottle or syringe, to wash out dirt. Remove visible grit. Wash the skin around it with soap. Do not scrub inside the wound or use hydrogen peroxide or iodine in it. Cover with a clean dressing, change it daily, and keep the area raised.\nInfection signs: spreading redness, heat, swelling, pus, throbbing pain, fever. RED STREAKS running up the limb mean the infection is spreading and is serious.\nTreatment: open the dressing, let any pus drain, clean it, apply warm compresses for 15 minutes several times a day, and rest and raise the limb. If you have antibiotics and the person is not allergic to penicillin: amoxicillin 500 mg every 8 hours (or 875 mg every 12 hours) for 7 days for an adult, with food; amoxicillin-clavulanate is better for bites and dirty wounds. Finish the course. If you have no antibiotics the signs get worse, or there is high fever, keep cleaning, drain, and make reaching medical help a priority.\nTetanus: clean wounds early; a booster is advised if the last one was more than 5 to 10 years ago."
+    },
+    {
+      "title": "Unknown berries, plants and mushrooms: should I eat them?",
+      "keywords": "berries berry plants mushroom wild foraging edible poisonous white berries hungry eat unknown plant food toxic forage",
+      "manual": "Ark Field Guide",
+      "content": "Do not eat unknown mushrooms, ever: deadly ones look like edible ones and cooking does not help. Poisoning can show 6 to 24 hours later, after damage is done.\nAvoid unknown plants and berries unless you are certain: white or yellow berries, plants with milky sap, anything that smells of almonds or bitter, umbrella-shaped clusters of small white flowers (hemlock family), and leaves of three. Do not rely on 'animals eat it'.\nYou can survive about 3 weeks without food but only 3 days without water, so food is not the first priority. Safer survival foods: fish, insects (cooked: grasshoppers, ants, grubs), snails and shellfish (cooked), cattail roots and shoots, pine needle tea (not yew), acorns (leach out the bitterness first), dandelion, clover, inner bark of pine.\nLast-resort edibility test for plants only (never mushrooms): do not eat for 8 hours first. Test one part at a time. Rub it on the inside of your wrist for 15 minutes, then on the lip, then on the tongue, then chew a small amount and hold it in the mouth for 15 minutes. If there is no burning, itching or bad taste, swallow a small amount and wait 8 hours. This reduces risk but does not remove it.\nIf someone has eaten something poisonous: do not make them vomit, note what, how much and when, give sips of water, and watch them closely."
+    },
+    {
+      "title": "Carbon monoxide poisoning",
+      "keywords": "carbon monoxide co poisoning stove generator charcoal indoors tent car engine headache dizzy fumes exhaust gas",
+      "manual": "Ark Field Guide",
+      "content": "Carbon monoxide from stoves, generators, heaters, charcoal and engines is invisible and has no smell. Signs: headache, dizziness, nausea, confusion, drowsiness. Several people feeling sick together is a warning.\n1. Get everyone into fresh air at once and open doors and windows.\n2. Turn off the source. Do not go back in until it is aired out.\n3. Keep the person at rest and warm. If they are unconscious but breathing, place them on their side; if they are not breathing, start CPR.\n4. Prevention: never burn charcoal, run a generator, or use a camp stove or heater inside a tent, car, garage, or closed room. If you run a car in snow, keep the exhaust pipe clear."
+    },
+    {
+      "title": "Lightning and storms",
+      "keywords": "lightning thunderstorm storm struck lightning strike thunder shelter outdoors",
+      "manual": "Ark Field Guide",
+      "content": "If thunder is heard, you are within strike range. Go indoors or into a hard-topped vehicle with the windows up. Stay away from water, wires, and metal.\nOutdoors with no shelter: leave ridges, peaks, open fields, lone tall trees, and water. Go to a lower area among trees of similar height. If you feel hair rise or tingling, crouch low on the balls of your feet on an insulating pad if you have one, feet together, head tucked; do not lie flat. Spread group members at least 15 metres apart.\nAfter a strike: people struck do not carry a charge and are safe to touch. Treat the ones who are not breathing FIRST, even if others look injured: start CPR at once. Burns and broken bones can be treated afterwards."
+    },
+    {
+      "title": "Drowning rescue and cold water",
+      "keywords": "drowning drowned water rescue ice fell through lake cold water immersion swim pulled from water",
+      "manual": "Ark Field Guide",
+      "content": "Rescue: reach or throw something (rope, branch, bottle, buoyant item); go in yourself only as a last resort.\nWhen out: if not breathing, tilt the head and give 5 rescue breaths first, then start CPR 30 compressions to 2 breaths. Drowning victims need breaths because the problem is lack of air. Cold-water victims can be revived after a long time; keep going.\nRemove wet clothing, dry them, and treat for hypothermia. Even if they seem fine, watch them for 24 hours; water in the lungs can cause trouble later.\nIf YOU fall in cold water: the first minute is the danger from gasping; keep your head out and control your breathing. Do not swim hard. Float, get your body as horizontal as you can, and kick toward the nearest edge. You have about 10 minutes of useful movement; hypothermia takes about an hour. On ice, spread your arms, kick, and crawl out and roll away, distributing weight."
+    },
+    {
+      "title": "Unconscious but breathing: the recovery position",
+      "keywords": "unconscious recovery position faint passed out unresponsive breathing side vomiting seizure",
+      "manual": "Ark Field Guide",
+      "content": "If a person is unresponsive but breathing normally and there is no sign of a neck injury:\n1. Kneel beside them. Place the arm nearest you out at a right angle. Bring the far arm across the chest and hold the back of that hand against their cheek nearest you.\n2. Bend the far knee up, then roll them toward you onto their side by pulling that knee.\n3. Tilt the head back slightly to keep the airway open and let fluid drain. Make sure the top leg is bent to hold them steady.\n4. Cover them to keep warm, stay with them, and recheck breathing every minute. If breathing stops, roll them onto their back and start CPR.\nIf you suspect a neck or spine injury, move them as little as possible and only if they are in danger or cannot breathe."
+    },
+    {
+      "title": "Head injury and concussion",
+      "keywords": "head injury concussion hit head knocked out unconscious vomiting headache confusion skull dizzy fall",
+      "manual": "Ark Field Guide",
+      "content": "After a blow to the head, keep the person resting and watch them closely for 24 hours.\nDanger signs: loss of consciousness, getting more drowsy, repeated vomiting, a worsening headache, confusion or odd behaviour, one pupil bigger than the other, clear fluid or blood from the ears or nose, weakness or numbness, slurred speech, seizure. If any appear this is an emergency: keep them lying with the head slightly raised, protect the neck, and get them to care.\nIf there is a neck pain after a fall or hit, keep the head and neck still and support them.\nFor a mild concussion: rest in a quiet place, no alcohol, check on them every 2 to 3 hours through the first night, wake them to check they respond normally. Use paracetamol (acetaminophen) for the headache; avoid aspirin and ibuprofen for the first day if there is bleeding."
+    },
+    {
+      "title": "Diarrhoea and vomiting",
+      "keywords": "diarrhea diarrhoea vomiting stomach bug dysentery sick water illness cholera dehydrated oral rehydration",
+      "manual": "Ark Field Guide",
+      "content": "The main danger is losing too much fluid. Drink small sips often: oral rehydration drink is 1 litre of clean (boiled or treated) water + 6 level teaspoons of sugar + half a level teaspoon of salt. Drink it a cup after every loose stool. Keep eating light food as soon as possible.\nUse only safe water, wash hands with soap or ash after the toilet and before eating, and cook food well.\nWarning signs: blood in the stool, high fever, cannot keep fluids down, very dry mouth with no urine, dizziness, lasting more than 3 days. If you have the right antibiotic (azithromycin 1 g single dose for an adult, or ciprofloxacin 500 mg twice daily for 3 days) it may help with bloody or severe watery diarrhoea. Isolate the sick person's cup and bowl."
+    },
+    {
+      "title": "Lost: how to stay safe and be found",
+      "keywords": "lost signal rescue signalling smoke mirror whistle navigation direction compass sun stars north stay put search helicopter hiking",
+      "manual": "Ark Field Guide",
+      "content": "If lost, STOP: Sit down, Think, Observe, Plan. Panic wastes energy. If someone knows where you were going, staying put near a clear open spot is usually best.\nSignalling: three of anything is the distress signal: three whistle blasts, three shots, three fires in a triangle, three flashes. Signal mirror: aim the flash at aircraft or distant people. Make a large high-contrast ground signal (a big X or SOS from branches, rocks, or dug trench, at least 3 metres tall) in a clearing. Smoke by day (add green leaves to a fire) and fire at night.\nFinding direction: the sun rises roughly east and sets roughly west. In the northern hemisphere the shadow-tip method: put a stick in the ground, mark the tip of its shadow, wait 15 minutes, mark again; the line between marks runs west to east. At night find the Big Dipper's pointer stars to locate Polaris, which marks north.\nWater flows downhill to rivers and eventually to people, but rivers can have cliffs and falls. Do not travel at night, in a storm or when hurt unless you must."
+    },
+    {
+      "title": "Food safety after a power cut, and food without a fridge",
+      "keywords": "food spoil power outage refrigerator freezer fridge storage preserving meat safe to eat spoiled rotten",
+      "manual": "Ark Field Guide",
+      "content": "A closed fridge keeps food safe for about 4 hours. A full closed freezer holds temperature about 48 hours (24 hours if half full). Keep doors shut. Throw out meat, fish, milk, cooked food and cut fruit that has been above 4 C (40 F) for more than 2 hours, and food that smells off. When in doubt, throw it out.\nWithout refrigeration: eat perishable food first, cook thoroughly, keep cooked food covered, and do not leave cooked food out more than 2 hours (1 hour if above 32 C / 90 F). Dry strips of meat or fish thoroughly, or salt and smoke them. Hard cheese, dried food, grains, beans, honey and canned goods keep for a long time. Cooked rice left out can be dangerous.\nNever use a charcoal grill or gas stove indoors (carbon monoxide)."
+    },
+    {
+      "title": "Eye injury",
+      "keywords": "eye injury chemical splash something in eye scratched poked object eyeball blind cornea flush",
+      "manual": "Ark Field Guide",
+      "content": "Chemical in the eye: flush at once with plenty of clean water for at least 15 to 20 minutes, holding the eyelids open and tilting the head so water runs away from the other eye. Do not rub.\nSpeck or dust: do not rub; blink, then flush with water; pull the upper lid over the lower lid.\nObject stuck in the eye: do not remove it. Protect it with a paper or foam cup taped around the eye so nothing touches it, and cover both eyes loosely because eyes move together. A cut or burst eye: do not press on it.\nPain relief with paracetamol or ibuprofen. Sunglasses help for light pain. Snow blindness (sunburn of the eyes) heals in a day or two with rest and darkness and cool damp cloths."
+    },
+    {
+      "title": "Childbirth: delivering a baby with no help",
+      "keywords": "childbirth birth labour labor pregnant delivering baby delivery contractions cord placenta newborn pregnancy baby coming being born water broke crowning head showing push pregnant woman labour no one here midwife",
+      "manual": "Ark Field Guide",
+      "content": "Most births go fine if you stay calm and let the body work. Wash your hands. Clean cloths, towels and a warm place.\n1. Let the mother be in the position she chooses (squatting, on her side, or half sitting). Do not pull on the baby.\n2. When the head appears, support it gently; if the cord is around the neck, slip it over the head. The baby turns and the shoulders come with the next push.\n3. Catch the baby, keep it low, dry it and wipe its nose and mouth. Put it skin to skin on the mother's chest under a warm cover with a hat. Stimulate by rubbing the back if it does not cry. If the baby is not breathing, give 5 small breaths mouth over nose and mouth then baby CPR.\n4. Cord: wait several minutes until it stops pulsing, then tie or clamp in two places 10 to 15 cm from the baby with clean string and cut between them with clean scissors or a blade (boil it if you can).\n5. The placenta usually follows within an hour; do not pull. Rub the lower belly firmly to help the womb tighten. Let the baby feed to help stop bleeding.\n6. Heavy bleeding (soaking a cloth in 5 minutes): massage the womb hard, and apply pressure."
+    },
+    {
+      "title": "Asthma attack and breathing trouble",
+      "keywords": "asthma attack wheezing cant breathe inhaler short of breath breathing difficulty wheeze lungs",
+      "manual": "Ark Field Guide",
+      "content": "1. Sit upright, leaning slightly forward. Stay calm; panic makes it worse. Loosen tight clothes.\n2. Use the person's blue reliever inhaler: 1 puff every 30 to 60 seconds, up to 10 puffs, ideally through a spacer. Repeat after 20 minutes if still short of breath.\n3. Pursed-lip breathing: breathe in through the nose and slowly out through pursed lips. Warm, moist air can help.\n4. It is severe if they cannot speak in full sentences, their lips go blue, or they get drowsy. Keep giving inhaler puffs and be ready for CPR.\n5. If it started after a sting or food, think allergic reaction (see anaphylaxis)."
+    },
+    {
+      "title": "Diabetic emergency and low blood sugar",
+      "keywords": "diabetes diabetic low blood sugar hypoglycemia insulin shaky sweaty confused sugar juice glucose",
+      "manual": "Ark Field Guide",
+      "content": "Low blood sugar signs: shaky, sweating, hungry, pale, confused, irritable, drowsy. If a person with diabetes (or anyone) is acting drunk or confused, treat as low sugar.\n1. If they are awake and can swallow, give 15 to 20 g of fast sugar: 150 ml of juice or regular soda, 3 to 4 glucose tablets, or 3 teaspoons of sugar or honey.\n2. Wait 15 minutes. If not better, repeat. When recovered give a snack with starch and protein.\n3. If they are unconscious or cannot swallow: do not put food in the mouth; put sugar paste or honey inside the cheek only if it can be done safely, lay them on their side, and treat as an emergency. Use glucagon if available.\nHigh blood sugar (thirsty, passing lots of urine, fruity breath, drowsy) needs insulin and fluids."
+    },
+    {
+      "title": "Seizure",
+      "keywords": "seizure fit epilepsy convulsions shaking collapse fitting seizing",
+      "manual": "Ark Field Guide",
+      "content": "1. Stay calm and note the time. Clear the area of hard or sharp things and cushion the head.\n2. Do not hold them down. Do not put anything in their mouth. They cannot swallow their tongue.\n3. When shaking stops, roll them onto their side (recovery position) and check their breathing. They will be confused and sleepy; stay with them and reassure them.\n4. It is an emergency if it lasts over 5 minutes, repeats without waking between, they are injured, pregnant, in water, or it is their first seizure. Keep them safe and monitor breathing. Start CPR if breathing stops."
+    },
+    {
+      "title": "Animal bites, stings and insects",
+      "keywords": "dog bite animal bite scorpion spider bee sting tick rabies bear monkey scratch bitten black widow",
+      "manual": "Ark Field Guide",
+      "content": "Animal bite (dog, cat, wild animal): wash the wound very well with soap and running water for 15 minutes, press to stop bleeding, cover loosely and do not close it tightly. Bites get infected easily; treat as an infected wound if red, hot or swollen. Rabies is a risk with bats, foxes, raccoons, stray dogs and others; thorough washing greatly lowers risk and rabies shots are needed after exposure.\nBee or wasp sting: scrape out a stinger with a card edge, wash, cool, and watch for allergic signs (see anaphylaxis).\nSpiders and scorpions: wash, cool, rest, and raise the area. Painful or spreading signs (muscle cramps, sweating, trouble breathing) with a black widow, bark scorpion or similar need urgent care.\nTicks: grasp close to the skin with tweezers, pull straight out slowly, wash.\nLarge animals: back away slowly, do not run, make yourself big for a bear."
+    }
+  ]
+}

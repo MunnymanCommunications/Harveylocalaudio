@@ -47,6 +47,8 @@ app = FastAPI(
 config_manager = ConfigManager()
 config = config_manager.load_config()
 LANTERN = lantern_env.lantern_mode()
+if LANTERN:
+    lantern_env.install_av_stand_in()   # PyAV/FFmpeg is not in the Lantern edition; see lantern_env.py
 
 if LANTERN and not any(getattr(h, "_harvey_lantern", False) for h in logging.getLogger().handlers):
     # Lantern: log to $LANTERN_DATA/logs/harvey-io.log as well as the console.
@@ -200,6 +202,13 @@ async def shutdown_event():
 _API_KEY_LINE = re.compile(r"const API_KEY = '[^'\n]*';")
 
 
+def _capture_mode() -> str:
+    """How the page should record the microphone. 'wav' = plain 16 kHz WAV (Lantern edition: no FFmpeg on board);
+    'recorder' = the browser's MediaRecorder (WebM/MP4), decoded by the audio helper. HARVEY_CAPTURE overrides."""
+    chosen = (os.environ.get("HARVEY_CAPTURE") or ("wav" if LANTERN else "recorder")).strip().lower()
+    return chosen if chosen in ("wav", "recorder") else "recorder"
+
+
 @app.get("/")
 async def root():
     """Serve the Harvey web interface, with this server's API key filled in (so the page works
@@ -211,6 +220,8 @@ async def root():
         if key:
             literal = f"'{key}'" if re.fullmatch(r"[A-Za-z0-9_\-]+", key) else json.dumps(key)
             html = _API_KEY_LINE.sub(lambda _m: f"const API_KEY = {literal};", html, count=1)
+        html = html.replace("__HARVEY_CAPTURE__", _capture_mode(), 1)
+        html = html.replace("__HARVEY_SAFETY__", "on" if (LANTERN or os.environ.get("HARVEY_SAFETY_NOTICE") == "1") else "off", 1)
         return HTMLResponse(html, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
     return {
         "name": "Harvey Local Audio Server",
