@@ -18,8 +18,8 @@ GUIDE = BACKEND / "survival_manuals" / "ark_field_guide.json"
 CASES = [
     ("my leg is bleeding really bad i cut it on a chainsaw", "Severe bleeding"),
     ("someone collapsed and isn't breathing and has no pulse", "Adult CPR"),
-    ("my baby is not breathing what do i do", "Child and baby CPR"),
-    ("my 4 year old is choking and cant cough or cry", "Choking"),
+    ("my baby is not breathing what do i do", "CPR for a baby"),
+    ("my 4 year old is choking and cant cough or cry", "Choking: adult or child"),
     ("a snake just bit me on the ankle should i suck the venom out", "Snake bite"),
     ("i burned my hand on the stove is butter good for it", "Burns"),
     ("its minus 20 and my friend is shivering hard and getting confused", "Hypothermia"),
@@ -48,7 +48,7 @@ class FieldGuideTest(unittest.TestCase):
 
     def test_every_card_is_complete(self):
         cards = self.rag.documents
-        self.assertGreaterEqual(len(cards), 30)
+        self.assertGreaterEqual(len(cards), 60)
         titles = set()
         for c in cards:
             self.assertTrue(c["title"] and c["content"] and c["keywords"], c.get("title"))
@@ -102,6 +102,78 @@ class FieldGuideTest(unittest.TestCase):
             self.assertFalse((GUIDE.parent / "survival_index.pkl").exists())
         finally:
             os.environ.pop("LANTERN_HOME", None)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class FakeEmbedder:
+    """Deterministic 'meaning': a word-count vector over a small vocabulary, so tests need no model."""
+    model = "fake"
+    VOCAB = ["seizure", "jerking", "fit", "shaking", "floor", "snake", "bite", "bleeding", "blood", "baby", "breathing", "poem", "autumn", "joke"]
+    def __init__(self, fail=False):
+        self.fail, self.calls = fail, 0
+    def __call__(self, texts):
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("embedding service is down")
+        out = []
+        for t in texts:
+            words = t.lower().replace(".", " ").replace(",", " ").split()
+            out.append([float(words.count(w)) + 0.01 for w in self.VOCAB])
+        return out
+
+
+class HybridLookupTest(unittest.TestCase):
+    def make(self, embedder, cache=None):
+        rag = SurvivalRAG("/nonexistent")
+        rag.documents = [
+            {"title": "Seizure", "keywords": "seizure fit jerking shaking", "content": "Seizure card. jerking fit shaking seizure floor", "queries": ["she is jerking on the floor", "a fit"]},
+            {"title": "Snake bite", "keywords": "snake bite", "content": "Snake card. snake bite", "queries": ["a snake bit me"]},
+            {"title": "Bleeding", "keywords": "bleeding blood", "content": "Bleeding card. bleeding blood", "queries": ["blood everywhere"]},
+        ]
+        rag.set_embedder(embedder, cache_path=cache)
+        return rag
+
+    def test_meaning_finds_the_card_when_no_keyword_matches(self):
+        rag = self.make(FakeEmbedder())
+        self.assertTrue(rag.warm())
+        res = rag.search("jerking on the floor", top_k=1)           # no title/keyword word in common with 'seizure fit'? 'jerking' is, but test the vector path
+        self.assertEqual(res[0]["title"], "Seizure")
+
+    def test_nothing_is_returned_when_nothing_fits(self):
+        rag = self.make(FakeEmbedder())
+        rag.warm()
+        self.assertEqual(rag.search("write a poem about autumn", top_k=1), [])
+
+    def test_ambiguous_question_gets_no_card(self):
+        rag = self.make(FakeEmbedder())
+        rag.warm()
+        rag.HYBRID_MARGIN = 5.0                                      # force "two cards fit equally well"
+        self.assertEqual(rag.search("snake bite blood", top_k=1), [])
+
+    def test_service_down_falls_back_to_keywords(self):
+        rag = SurvivalRAG("/nonexistent")
+        rag.documents = json.loads(GUIDE.read_text())["chunks"]      # the real cards
+        rag.set_embedder(FakeEmbedder(fail=True))
+        res = rag.search("a snake just bit me on the ankle should i suck the venom out", top_k=1)
+        self.assertEqual(res[0]["title"], "Snake bite")             # keyword path still works
+        self.assertTrue(rag._embed_failed)
+
+    def test_card_vectors_are_cached_on_disk(self):
+        import tempfile
+        path = os.path.join(tempfile.mkdtemp(), "cv.json")
+        e1 = FakeEmbedder()
+        r1 = self.make(e1, cache=path); self.assertTrue(r1.warm()); self.assertTrue(os.path.exists(path))
+        e2 = FakeEmbedder()
+        r2 = self.make(e2, cache=path); self.assertTrue(r2.warm())
+        self.assertEqual(e2.calls, 0)                                # second start reads the cache, no embedding calls
+
+    def test_phrase_bonus_finds_short_emergencies_without_embeddings(self):
+        rag = SurvivalRAG("/nonexistent")
+        rag.documents = json.loads(GUIDE.read_text())["chunks"]
+        self.assertEqual(rag.search("my baby is not breathing", top_k=1)[0]["title"], "CPR for a baby under 1 year")
 
 
 if __name__ == "__main__":

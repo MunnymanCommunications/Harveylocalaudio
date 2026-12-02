@@ -5,6 +5,7 @@ Orchestrates STT -> LLM -> TTS pipeline for audio-to-audio conversations
 
 import asyncio
 import io
+import os
 import logging
 import re
 import time
@@ -128,6 +129,15 @@ class AudioPipeline:
                 self.survival_rag = SurvivalRAG(manuals_dir)
                 await self.survival_rag.initialize()
                 logger.info("SurvivalRAG initialized - survival knowledge available")
+                # Confirm the chosen card by meaning when the embedding model is on this computer (the Lantern drives set it).
+                embed_model = os.environ.get('LANTERN_EMBED_MODEL')
+                if embed_model:
+                    from embedder import OllamaEmbedder
+                    data_dir = os.environ.get('LANTERN_DATA')
+                    self.survival_rag.set_embedder(
+                        OllamaEmbedder(getattr(self.llm, 'base_url', 'http://127.0.0.1:11434'), embed_model),
+                        cache_path=os.path.join(data_dir, 'harvey-io', 'card_vectors.json') if data_dir else None)
+                    asyncio.get_event_loop().run_in_executor(None, self.survival_rag.warm)   # in the background; keyword matching until done
             except Exception as e:
                 logger.warning(f"Could not initialize SurvivalRAG: {e}")
                 self.survival_rag = None

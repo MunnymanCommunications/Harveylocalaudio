@@ -17,12 +17,21 @@ class FakeWS:
         self.sent.append(obj)
 
 
+def _silent_wav() -> bytes:
+    """A real (silent) WAV, so code that joins the chunks has nothing to complain about."""
+    import io, wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050); w.writeframes(b"\0\0" * 220)
+    return buf.getvalue()
+
+
 class FakeTTS:
     def __init__(self):
         self.calls = []
     async def synthesize(self, text):
         self.calls.append(text)
-        return b"RIFFfake"
+        return _silent_wav()
 
 
 def _pipeline(chunks):
