@@ -104,6 +104,7 @@ class SurvivalRAG:
             for t in [self._card_text(d)] + [self.QUERY_PREFIX + q for q in d.get("queries", [])]:
                 texts.append(t); owner.append(j)
         self._owner = owner
+        self._texts = texts
         key = hashlib.sha256(("\n".join(texts) + "|" + str(getattr(self.embedder, "model", ""))).encode()).hexdigest()
         if self._card_vectors is not None and self._card_vectors_for == key:
             return True
