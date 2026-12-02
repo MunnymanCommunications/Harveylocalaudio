@@ -34,6 +34,7 @@ class OllamaClient:
         # Models such as Gemma 4 and Qwen 3.5 think before answering unless told not to, which adds seconds to every reply.
         # Off by default; the thinking-mode feature turns it on per conversation (llm.think / set_thinking()).
         self.think = bool(config.get('think', False))
+        self._omit_think = False       # set when this Ollama / model rejects the `think` setting altogether
 
         self.client = None
 
@@ -176,25 +177,42 @@ class OllamaClient:
                 "num_ctx": self.num_ctx,
             },
         }
+        if self._omit_think:
+            payload.pop("think")
         if self.num_gpu is not None:  # e.g. 0 = keep the model on the CPU (testing next to Harvey Voice)
             payload["options"]["num_gpu"] = self.num_gpu
         timeout = aiohttp.ClientTimeout(total=300, sock_read=120)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(f"{self.base_url}/api/chat", json=payload) as resp:
-                if resp.status != 200:
-                    raise RuntimeError(f"Ollama chat failed ({resp.status}): {(await resp.text())[:300]}")
-                async for raw in resp.content:
-                    line = raw.strip()
-                    if not line:
-                        continue
-                    data = json.loads(line)
-                    if data.get("error"):
-                        raise RuntimeError(f"Ollama error: {data['error']}")
-                    message = data.get("message") or {}
-                    if message.get("content"):
-                        yield "text", message["content"]
-                    if message.get("tool_calls"):
-                        yield "tool_calls", message["tool_calls"]
+            for attempt in (1, 2, 3):
+                async with session.post(f"{self.base_url}/api/chat", json=payload) as resp:
+                    if resp.status != 200:
+                        body = (await resp.text())[:300]
+                        if attempt < 3 and "think" in payload and "think" in body.lower():
+                            # This model cannot think (e.g. a plain instruct model). Answer without it: first with
+                            # thinking switched off, and if this Ollama (older ones) rejects even that, without
+                            # the setting at all. Remember it so later replies do not repeat the failed try.
+                            if payload["think"]:
+                                payload["think"] = False
+                            else:
+                                payload.pop("think")
+                                self._omit_think = True
+                            continue
+                        raise RuntimeError(f"Ollama chat failed ({resp.status}): {body}")
+                    async for raw in resp.content:
+                        line = raw.strip()
+                        if not line:
+                            continue
+                        data = json.loads(line)
+                        if data.get("error"):
+                            raise RuntimeError(f"Ollama error: {data['error']}")
+                        message = data.get("message") or {}
+                        if message.get("thinking"):
+                            yield "thinking", message["thinking"]
+                        if message.get("content"):
+                            yield "text", message["content"]
+                        if message.get("tool_calls"):
+                            yield "tool_calls", message["tool_calls"]
+                    return
 
     async def extract_json(self, system: str, user: str, schema: Dict[str, Any], model: Optional[str] = None,
                            timeout: float = 60.0) -> Dict[str, Any]:
@@ -211,9 +229,16 @@ class OllamaClient:
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
                 async with session.post(f"{self.base_url}/api/chat", json=payload) as resp:
-                    if resp.status != 200:
+                    if resp.status == 400 and "think" in (await resp.text()).lower():
+                        payload.pop("think", None)           # older Ollama + a model that cannot think
+                        async with session.post(f"{self.base_url}/api/chat", json=payload) as resp2:
+                            if resp2.status != 200:
+                                return {}
+                            data = await resp2.json()
+                    elif resp.status != 200:
                         return {}
-                    data = await resp.json()
+                    else:
+                        data = await resp.json()
             out = json.loads((data.get("message") or {}).get("content") or "{}")
             return out if isinstance(out, dict) else {}
         except Exception as e:  # noqa: BLE001

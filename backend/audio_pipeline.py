@@ -19,7 +19,8 @@ from llm_client import OllamaClient
 from tts_engine_local import LocalPiperTTS as CoquiTTS  # Using Piper TTS (Python 3.12 compatible)
 from memory_manager import MemoryManager, create_memory
 from tool_manager import ToolManager
-from agent_tools import AgentTools, TOOL_SCHEMAS, spoken_math, system_status
+from agent_tools import AgentTools, TOOL_SCHEMAS, LIBRARY_TOOL_SCHEMAS, spoken_math, system_status
+from library_client import Library
 from history_store import HistoryStore
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,8 @@ class AudioPipeline:
         self.llm: Optional[OllamaClient] = None
         self.tts: Optional[CoquiTTS] = None
         self.survival_rag: Optional[SurvivalRAG] = None
+        self.thinking_enabled = False      # optional "show Harvey's thinking" mode (slower, more careful)
+        self._thinking_cb = None
 
         # Memory and tools
         # JSON file normally; Lantern Nexus when LANTERN_NEXUS_URL is set (see memory_manager.create_memory)
@@ -71,7 +74,9 @@ class AudioPipeline:
         self.tools = ToolManager()
 
         # Native tool calling (calculator, system status, memory, files)
-        self.agent_tools = AgentTools(self.tools, self.memory)
+        self.library = Library()          # optional offline library (Kiwix); off unless LANTERN_LIBRARY_URL is set
+        self.agent_tools = AgentTools(self.tools, self.memory, self.library)
+        self.ui_sink = None               # async callable(event dict): lets tools put things on the page
         self.max_tool_rounds = 4
 
         # Conversation history: persisted to ~/.harvey/history.db, so recent turns survive a restart
@@ -269,6 +274,12 @@ class AudioPipeline:
         text = re.sub(r"[*#`_]+", "", text)
         return re.sub(r"\s{2,}", " ", text).strip()
 
+    def set_thinking(self, enabled: bool) -> None:
+        """Turn thinking mode on or off. The model reasons first and that reasoning is streamed to the page."""
+        self.thinking_enabled = bool(enabled)
+        if self.llm is not None:
+            self.llm.think = self.thinking_enabled
+
     async def _agent_stream(self, messages: list):
         """
         Stream Harvey's reply, running any tools he asks for in between.
@@ -339,18 +350,41 @@ class AudioPipeline:
                 messages.insert(0, {"role": "system", "content": note.strip()})
         self._turn_tools = []
 
+        # Survival / first-aid question (it matches the field guide) and the offline library is running: open the best
+        # library page on the user's screen ourselves. Small models rarely call a search tool on their own.
+        if self.library.available() and self.survival_rag and self.ui_sink and self.survival_rag.search(last_user, top_k=1):
+            try:
+                found = await asyncio.to_thread(self.library.search, last_user, 3)
+            except Exception as e:
+                found = []
+                logger.warning(f"Library search failed: {e}")
+            if found:
+                logger.info(f"📖 library page opened: {found[0]['title']} ({found[0]['book']})")
+                try:
+                    await self.ui_sink({"type": "library_results", "query": last_user, "results": found, "open": found[0]["url"]})
+                except Exception as e:
+                    logger.warning(f"Could not send the library page to the page: {e}")
+                note = (f"\n\nLIBRARY: the page '{found[0]['title']}' ({found[0]['book']}) is now open on the user's screen. "
+                        "After the steps, say in one short sentence that you opened it for more detail.")
+                if messages and messages[0].get("role") == "system":
+                    messages[0] = {**messages[0], "content": messages[0]["content"] + note}
+
         spoke = False
 
         retried_empty = False
         round_index = 0
         while round_index <= self.max_tool_rounds:
-            tools = TOOL_SCHEMAS if (round_index < self.max_tool_rounds and not retried_empty) else []
+            tools = (TOOL_SCHEMAS + (LIBRARY_TOOL_SCHEMAS if self.library.available() else [])
+                     if (round_index < self.max_tool_rounds and not retried_empty) else [])
             content, calls = "", []
             async for kind, value in self.llm.chat_stream_with_tools(messages, tools, model=model):
                 if kind == "text":
                     content += value
                     spoke = spoke or bool(value.strip())
                     yield value
+                elif kind == "thinking":
+                    if self._thinking_cb:
+                        await self._thinking_cb(value)      # shown on screen, never spoken
                 else:
                     calls.extend(value)
             if not calls:
@@ -372,6 +406,12 @@ class AudioPipeline:
                 self._turn_tools.append(fn.get("name", ""))
                 result = await asyncio.to_thread(self.agent_tools.run, fn.get("name", ""), fn.get("arguments", {}))
                 messages.append({"role": "tool", "tool_name": fn.get("name", ""), "content": result})
+                for event in self.agent_tools.take_ui_events():
+                    if self.ui_sink:
+                        try:
+                            await self.ui_sink(event)
+                        except Exception as e:
+                            logger.warning(f"Could not send {event.get('type')} to the page: {e}")
             if content.strip():
                 yield " "  # keep a sentence break between pre-tool and post-tool text
 
@@ -561,7 +601,9 @@ class AudioPipeline:
         context: Dict[str, Any] = None,
         on_audio_chunk: Optional[callable] = None,
         on_first_token: Optional[callable] = None,
-        on_token: Optional[callable] = None
+        on_token: Optional[callable] = None,
+        speak: bool = True,
+        on_thinking: Optional[callable] = None
     ) -> tuple[str, bytes]:
         """
         Generate LLM response with progressive TTS - synthesize speech as sentences complete
@@ -574,6 +616,8 @@ class AudioPipeline:
             on_token: Optional callback(token_text) called for every raw chunk as it streams
                 from the LLM, independent of sentence/TTS boundaries - lets the client show
                 text as it's generated instead of waiting for a sentence or the full reply.
+            speak: False for typed chat: stream the text only and do not synthesize speech
+                (the page asks for it separately with the speaker button).
 
         Returns:
             Tuple of (response_text, audio_bytes)
@@ -633,6 +677,7 @@ class AudioPipeline:
         # Sentence ending punctuation
         sentence_endings = {'.', '!', '?', '\n'}
 
+        self._thinking_cb = on_thinking
         try:
             async for chunk in self._agent_stream(messages):
                 # Measure time to first token
@@ -653,7 +698,7 @@ class AudioPipeline:
                 # Check if we have a complete sentence
                 if any(sentence_buffer.rstrip().endswith(end) for end in sentence_endings):
                     sentence = self._speakable(sentence_buffer)
-                    if sentence:  # Only synthesize non-empty sentences
+                    if sentence and speak:  # Only synthesize non-empty sentences
                         sentence_count += 1
                         logger.info(f"📝 Sentence {sentence_count} complete ({len(sentence)} chars): {sentence[:50]}...")
 
@@ -681,7 +726,7 @@ class AudioPipeline:
 
             # Handle any remaining text that didn't end with punctuation
             sentence_buffer = self._speakable(sentence_buffer)
-            if sentence_buffer.strip():
+            if sentence_buffer.strip() and speak:
                 sentence_count += 1
                 logger.info(f"📝 Final fragment ({len(sentence_buffer)} chars): {sentence_buffer[:50]}...")
                 try:
@@ -709,6 +754,8 @@ class AudioPipeline:
         except Exception as e:
             logger.error(f"Progressive generation failed: {e}")
             raise
+        finally:
+            self._thinking_cb = None
 
         # Process any memory/tool commands in the response
         response = self._process_response_commands(response)
@@ -722,7 +769,7 @@ class AudioPipeline:
         self.history.add("assistant", response)
 
         # Combine all audio chunks
-        combined_audio = await self._combine_audio_chunks(audio_chunks)
+        combined_audio = await self._combine_audio_chunks(audio_chunks) if speak else b""
 
         return response, combined_audio
 
@@ -858,6 +905,29 @@ class AudioPipeline:
             "memory_store": self.memory.describe() if hasattr(self.memory, "describe") else None,
             "lantern_mode": lantern_env.lantern_mode()
         }
+
+    def resume_session(self, session_id: str, max_chars: int = 6000) -> Dict[str, Any]:
+        """Continue a past conversation: load its most recent turns into Harvey's context.
+
+        Only as many of the latest turns as fit in `max_chars` (and in the normal history window) are loaded, so a
+        long conversation cannot swamp a small model. New turns are saved into that same conversation.
+        Returns what was loaded: {"loaded": n, "total": N, "turns": [{"role", "content"}, ...]}.
+        """
+        turns = [t for t in self.history.session_turns(session_id)
+                 if t["role"] in ("user", "assistant") and (t["content"] or "").strip()]
+        picked, used = [], 0
+        for t in reversed(turns):
+            used += len(t["content"])
+            if picked and (used > max_chars or len(picked) >= self.max_history * 2):
+                break
+            picked.append(t)
+        picked.reverse()
+        while picked and picked[0]["role"] != "user":      # the model expects a user turn first
+            picked.pop(0)
+        self.conversation_history = [{"role": t["role"], "content": t["content"]} for t in picked]
+        self.history.session_id = session_id
+        return {"loaded": len(picked), "total": len(turns),
+                "turns": [{"role": t["role"], "content": t["content"]} for t in picked]}
 
     def clear_history(self):
         """Clear conversation history"""

@@ -219,6 +219,10 @@ class ConversationManager:
                     "time_ms": time_ms
                 })
 
+            async def on_thinking(text):
+                """Show Harvey's reasoning on screen (thinking mode); it is never spoken"""
+                await self.websocket.send_json({"type": "thinking", "text": text})
+
             async def on_audio_chunk(audio_bytes, sentence_text, chunk_index):
                 """Stream audio chunk to client immediately"""
                 # Compress audio chunk
@@ -238,15 +242,15 @@ class ConversationManager:
 
             # Generate response with streaming
             import datetime
-            import pytz
-            et_timezone = pytz.timezone('America/New_York')
-            current_datetime = datetime.datetime.now(et_timezone).strftime("%A, %B %d, %Y at %I:%M %p %Z")
+            # the computer's own clock and time zone (a product sold anywhere must not assume New York)
+            current_datetime = datetime.datetime.now().astimezone().strftime("%A, %B %d, %Y at %I:%M %p %Z")
 
             response_text, _ = await self.audio_pipeline.generate_response_with_progressive_tts(
                 user_input=transcription,
                 context={"current_datetime": current_datetime},
                 on_audio_chunk=on_audio_chunk,
-                on_first_token=on_first_token
+                on_first_token=on_first_token,
+                on_thinking=on_thinking
             )
 
             # Send completion signal
@@ -389,6 +393,10 @@ class ConversationManager:
                     "time_ms": time_ms
                 })
 
+            async def on_thinking(text):
+                """Show Harvey's reasoning on screen (thinking mode); it is never spoken"""
+                await self.websocket.send_json({"type": "thinking", "text": text})
+
             async def on_audio_chunk(audio_bytes, sentence_text, chunk_index):
                 """Stream audio chunk to client immediately"""
                 # Compress audio chunk
@@ -408,15 +416,15 @@ class ConversationManager:
 
             # Generate response with streaming
             import datetime
-            import pytz
-            et_timezone = pytz.timezone('America/New_York')
-            current_datetime = datetime.datetime.now(et_timezone).strftime("%A, %B %d, %Y at %I:%M %p %Z")
+            # the computer's own clock and time zone (a product sold anywhere must not assume New York)
+            current_datetime = datetime.datetime.now().astimezone().strftime("%A, %B %d, %Y at %I:%M %p %Z")
 
             response_text, _ = await self.audio_pipeline.generate_response_with_progressive_tts(
                 user_input=transcription,
                 context={"current_datetime": current_datetime},
                 on_audio_chunk=on_audio_chunk,
-                on_first_token=on_first_token
+                on_first_token=on_first_token,
+                on_thinking=on_thinking
             )
 
             # Send completion signal

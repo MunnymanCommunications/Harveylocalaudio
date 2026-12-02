@@ -257,6 +257,77 @@
             color: #00ff00;
         }
 
+        /* Offline library (Kiwix) drawer */
+        .library-toggle {
+            position: fixed; bottom: 40px; right: 116px; z-index: 10;
+            display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+            width: 56px; height: 56px; border-radius: 50%;
+            background: #000; color: #ff0000; border: 2px solid #ff0000; cursor: pointer;
+            font-size: 20px; line-height: 1; box-shadow: 0 0 14px rgba(255, 0, 0, 0.45);
+        }
+        .library-toggle span { font-size: 8px; letter-spacing: 1px; font-family: inherit; }
+        .library-toggle[hidden] { display: none; }
+        .library-panel {
+            position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 100vw); z-index: 1200;
+            display: none; flex-direction: column; background: #0a0000; border-left: 2px solid #ff0000;
+            box-shadow: -10px 0 30px rgba(0, 0, 0, 0.7); font-family: 'Courier New', monospace; color: #fff;
+        }
+        .library-panel.open { display: flex; }
+        .library-head { display: flex; gap: 8px; padding: 12px; border-bottom: 1px solid #660000; align-items: center; }
+        .library-head form { flex: 1; display: flex; gap: 8px; }
+        .library-head input { flex: 1; padding: 10px 12px; background: #000; color: #fff; border: 1px solid #ff0000;
+            border-radius: 6px; font-family: inherit; font-size: 15px; }
+        .library-head button { padding: 9px 14px; background: transparent; color: #ff0000; border: 1px solid #ff0000;
+            border-radius: 6px; cursor: pointer; font-family: inherit; }
+        .library-head button:hover { background: #ff0000; color: #000; }
+        .library-results { max-height: 30%; overflow-y: auto; border-bottom: 1px solid #330000; }
+        .library-results:empty { display: none; }
+        .library-result { display: block; width: 100%; text-align: left; padding: 9px 14px; background: transparent;
+            color: #fff; border: 0; border-bottom: 1px solid #220000; cursor: pointer; font-family: inherit; }
+        .library-result:hover, .library-result.active { background: #1a0000; }
+        .library-result .t { color: #ff6666; font-size: 14px; }
+        .library-result .b { color: #aa7777; font-size: 11px; }
+        .library-result .s { color: #ccc; font-size: 12px; margin-top: 2px; }
+        .library-panel iframe { flex: 1; border: 0; background: #fff; }
+        .library-foot { padding: 6px 12px; font-size: 11px; color: #aa7777; border-top: 1px solid #660000; }
+
+        /* Thinking mode: Harvey's reasoning, streamed live */
+        .thinking-panel {
+            width: min(640px, 90vw);
+            margin-top: 14px;
+            padding: 10px 14px;
+            border: 1px dashed #660000;
+            border-radius: 10px;
+            background: rgba(26, 0, 0, 0.6);
+            text-align: left;
+        }
+        .thinking-panel[hidden] { display: none; }
+        .thinking-label { color: #ff0000; font-size: 11px; letter-spacing: 3px; margin-bottom: 6px; }
+        .thinking-live { color: #c9a0a0; font-size: 13px; line-height: 1.45; max-height: 26vh; overflow-y: auto; white-space: pre-wrap; }
+        .message.thinking-msg details { display: inline-block; max-width: 70%; padding: 8px 14px; border: 1px dashed #660000;
+            border-radius: 10px; background: rgba(26, 0, 0, 0.6); color: #c9a0a0; font-size: 13px; text-align: left; }
+        .message.thinking-msg summary { cursor: pointer; color: #ff0000; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; }
+        .message.thinking-msg .thinking-text { margin-top: 6px; line-height: 1.45; max-height: 220px; overflow-y: auto; white-space: pre-wrap; }
+
+        /* End conversation: shown whenever Harvey is listening, thinking or talking */
+        .end-btn {
+            margin-top: 18px;
+            padding: 14px 34px;
+            background: #ff0000;
+            color: #000000;
+            border: 2px solid #ff0000;
+            border-radius: 50px;
+            font-family: inherit;
+            font-size: 15px;
+            font-weight: bold;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            cursor: pointer;
+            box-shadow: 0 0 20px rgba(255, 0, 0, 0.5);
+        }
+        .end-btn:hover { background: #ff3333; }
+        .end-btn[hidden] { display: none; }
+
         /* Chat mode button */
         .chat-toggle {
             position: fixed;
@@ -306,10 +377,11 @@
         .chat-header {
             background: linear-gradient(135deg, #1a0000 0%, #000000 100%);
             border-bottom: 2px solid #ff0000;
-            padding: 20px 30px;
+            padding: 20px 30px 20px 88px;   /* left room for the fixed settings gear (24px + 44px + gap) */
             display: flex;
             justify-content: space-between;
             align-items: center;
+            min-height: 84px;
         }
 
         .chat-title {
@@ -383,6 +455,24 @@
             border: 1px solid #ff0000;
             box-shadow: 0 0 15px rgba(255, 0, 0, 0.3);
         }
+
+        .speak-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 34px;
+            height: 34px;
+            margin-left: 8px;
+            vertical-align: bottom;
+            background: transparent;
+            color: #ff0000;
+            border: 1px solid #660000;
+            border-radius: 50%;
+            cursor: pointer;
+            opacity: 0.75;
+        }
+        .speak-btn:hover { opacity: 1; border-color: #ff0000; box-shadow: 0 0 10px rgba(255, 0, 0, 0.4); }
+        .speak-btn.speaking { opacity: 1; background: #ff0000; color: #000000; border-color: #ff0000; }
 
         .message-meta {
             font-size: 11px;
@@ -576,7 +666,8 @@
             }
 
             .chat-header {
-                padding: 15px 20px;
+                padding: 15px 20px 15px 80px;
+                min-height: 84px;
             }
 
             .chat-title {
@@ -825,6 +916,8 @@
             <div class="menu-title">Settings</div>
             <button class="menu-btn" id="brainBtn" role="menuitem">Brain: ...</button>
             <div class="menu-hint" id="brainHint">Fast answers quickly. Smart knows more but takes a few seconds longer.</div>
+            <button class="menu-btn" id="thinkBtn" role="menuitem">Show thinking: off</button>
+            <div class="menu-hint" id="thinkHint">Harvey reasons before he answers and you watch it happen. Slower, but more careful on hard questions.</div>
             <button class="menu-btn" id="historyBtn" role="menuitem">Past conversations</button>
             <button class="kill-btn" id="killBtn" role="menuitem">⏻ Shut down Harvey iO</button>
             <div class="menu-hint" id="killHint">Unloads the AI model, ends this session and frees the GPU, so you can open Harvey Voice instead.</div>
@@ -862,12 +955,17 @@
                 <div class="harvey-text">HARVEY IO</div>
             </div>
             <div class="status-text" id="statusMessage">PRESS TO ACTIVATE</div>
+            <div class="thinking-panel" id="thinkingPanel" hidden>
+                <div class="thinking-label">THINKING...</div>
+                <div class="thinking-live" id="thinkingLive"></div>
+            </div>
 
             <!-- Dedicated microphone button -->
             <button class="mic-button" id="micButton">
                 <span class="mic-icon">🎤</span>
                 <span class="mic-text">TAP TO SPEAK</span>
             </button>
+            <button class="end-btn" id="endBtn" type="button" hidden>&#9632; End conversation</button>
         </div>
 
         <!-- Latency display -->
@@ -888,6 +986,20 @@
     </div>
 
     <!-- Chat toggle button -->
+    <button class="library-toggle" id="libraryToggle" type="button" title="Open the offline library" hidden>&#128214;<span>LIBRARY</span></button>
+    <div class="library-panel" id="libraryPanel" role="dialog" aria-label="Offline library">
+        <div class="library-head">
+            <form id="libraryForm">
+                <input id="libraryQuery" type="search" placeholder="Search the offline library..." autocomplete="off">
+                <button type="submit">Search</button>
+            </form>
+            <button type="button" id="libraryHome">All books</button>
+            <button type="button" id="libraryClose">Close</button>
+        </div>
+        <div class="library-results" id="libraryResults"></div>
+        <iframe id="libraryFrame" title="Library page"></iframe>
+        <div class="library-foot" id="libraryFoot">Offline library. Text from Wikipedia (CC BY-SA 4.0) and US Government works (public domain). It can be wrong or out of date: check anything important.</div>
+    </div>
     <div class="chat-toggle" id="chatToggle">
         <div class="chat-icon">💬</div>
     </div>
@@ -1167,6 +1279,32 @@
             back.textContent = '← All conversations';
             back.addEventListener('click', showSessions);
             historyBody.append(back);
+            const cont = document.createElement('button');
+            cont.className = 'menu-btn';
+            cont.style.width = 'auto';
+            cont.style.marginLeft = '8px';
+            cont.textContent = 'Continue this conversation';
+            const note = document.createElement('div');
+            note.className = 'menu-hint';
+            note.style.margin = '8px 0';
+            cont.addEventListener('click', async () => {
+                cont.disabled = true;
+                note.textContent = 'Loading...';
+                try {
+                    const r = await fetch('/api/history/sessions/' + encodeURIComponent(id) + '/resume',
+                        { method: 'POST', headers: { 'X-API-Key': API_KEY } });
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    const out = await r.json();
+                    loadResumedChat(out.turns);
+                    note.textContent = out.loaded < out.total
+                        ? 'Harvey remembers the last ' + out.loaded + ' of ' + out.total + ' messages (older ones are left out so he stays quick). Ask away.'
+                        : 'Harvey remembers all ' + out.loaded + ' messages. Ask away.';
+                } catch (err) {
+                    note.textContent = 'Could not continue that conversation (' + err.message + ').';
+                    cont.disabled = false;
+                }
+            });
+            historyBody.append(cont, note);
             for (const t of data.turns) {
                 const div = document.createElement('div');
                 div.className = 'history-turn';
@@ -1178,6 +1316,18 @@
                 div.append(who, text);
                 historyBody.append(div);
             }
+        }
+
+        // Show a resumed conversation in the chat panel so what Harvey now remembers is also on screen.
+        function loadResumedChat(turns) {
+            muteIncoming = false;
+            stopSpeech();
+            currentAssistantBubble = null;
+            currentAssistantRawText = '';
+            chatContainer.innerHTML = '';
+            const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            for (const t of turns) addChatMessage(t.role === 'user' ? 'user' : 'assistant', esc(t.content));
+            chatContainer.scrollTop = chatContainer.scrollHeight;
         }
 
         document.getElementById('historyBtn').addEventListener('click', () => {
@@ -1203,6 +1353,8 @@
                     console.log('WebSocket connected successfully');
                     updateStatus('CONNECTED', 'connected');
                     statusMessage.textContent = 'PRESS TO ACTIVATE';
+                    sendThinkingSetting();
+                    loadLibraryStatus();
                 };
 
                 ws.onmessage = async (event) => {
@@ -1227,7 +1379,14 @@
                             statusMessage.textContent = 'PRESS TO ACTIVATE';
                         }
                         else if (message.type === 'processing') {
+                            finishThinking();
                             statusMessage.textContent = 'PROCESSING...';
+                        }
+                        else if (message.type === 'thinking') {
+                            handleThinking(message);
+                        }
+                        else if (message.type === 'library_results') {
+                            handleLibraryResults(message);
                         }
                         else if (message.type === 'transcription') {
                             console.log('Transcription:', message.text);
@@ -1257,6 +1416,9 @@
                         }
                         else if (message.type === 'audio_response') {
                             handleAudioResponse(message);
+                        }
+                        else if (message.type === 'speech_done') {
+                            handleSpeechDone(message);
                         }
                         else if (message.type === 'error') {
                             handleError(message.message);
@@ -1361,6 +1523,7 @@
         // Direct recording function - bypasses conversation mode complexity
         async function startDirectRecording() {
             console.log('🎙️ startDirectRecording called');
+            muteIncoming = false;
 
             // Check WebSocket connection
             if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -1670,6 +1833,7 @@
                 return;
             }
 
+            muteIncoming = false;
             // Unlock audio on first interaction
             console.log('🔓 Unlocking audio...');
             await unlockAudio();
@@ -2207,6 +2371,7 @@
 
         // Play audio response
         function playAudioResponse(base64Audio, onEnded = null) {
+            if (muteIncoming) return;   // the user pressed End: drop answers that were still on their way
             if (!base64Audio) {
                 console.error('No audio data provided to playAudioResponse');
                 return;
@@ -2271,6 +2436,7 @@
         // Handle a live text token - appends into a growing assistant bubble so
         // the reply appears as it's generated instead of all at once at the end
         function handleToken(message) {
+            finishThinking();
             if (isVoiceMode) return; // chat bubbles are only shown in chat mode
 
             const loadingMsg = document.getElementById('loadingMsg');
@@ -2294,6 +2460,226 @@
         let isPlayingChunks = false;
         let currentChunkIndex = 0;
 
+        // ----- Offline library (Kiwix runs on this computer; the AI can open pages here) -----
+        let libraryInfo = { available: false };
+        const libraryToggle = document.getElementById('libraryToggle');
+        const libraryPanel = document.getElementById('libraryPanel');
+        const libraryFrame = document.getElementById('libraryFrame');
+        const libraryResults = document.getElementById('libraryResults');
+        const libraryFoot = document.getElementById('libraryFoot');
+        const libraryBaseNote = libraryFoot.textContent;
+
+        async function loadLibraryStatus() {
+            try {
+                const r = await fetch('/api/library/status', { headers: { 'X-API-Key': API_KEY } });
+                libraryInfo = await r.json();
+            } catch (e) { libraryInfo = { available: false }; }
+            libraryToggle.hidden = !libraryInfo.available;
+        }
+        function libraryUrl(path) { return location.protocol + '//' + location.hostname + ':' + libraryInfo.port + path; }
+        function openLibrary() {
+            if (!libraryInfo.available) return;
+            libraryPanel.classList.add('open');
+            if (!libraryFrame.getAttribute('src')) libraryFrame.src = libraryUrl('/');
+        }
+        function showLibraryPage(r) {
+            openLibrary();
+            libraryFrame.src = libraryUrl(r.url);
+            libraryFoot.textContent = 'Source: ' + (r.book || 'library') + ' \u00b7 ' + libraryBaseNote;
+            libraryResults.querySelectorAll('.library-result').forEach(b => b.classList.toggle('active', b.dataset.url === r.url));
+        }
+        function renderLibraryResults(results) {
+            libraryResults.textContent = '';
+            for (const r of results) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'library-result';
+                b.dataset.url = r.url;
+                const t = document.createElement('div'); t.className = 't'; t.textContent = r.title;
+                const bk = document.createElement('div'); bk.className = 'b'; bk.textContent = r.book;
+                const s = document.createElement('div'); s.className = 's'; s.textContent = (r.snippet || '').slice(0, 160);
+                b.append(t, bk, s);
+                b.addEventListener('click', () => showLibraryPage(r));
+                libraryResults.append(b);
+            }
+        }
+        // The AI searched the library (or opened a page): show the results and the best page.
+        function handleLibraryResults(message) {
+            if (!libraryInfo.available) { loadLibraryStatus(); }
+            openLibrary();
+            renderLibraryResults(message.results || []);
+            document.getElementById('libraryQuery').value = message.query || '';
+            const top = (message.results || []).find(r => r.url === message.open) || (message.results || [])[0];
+            if (top) showLibraryPage(top);
+        }
+        document.getElementById('libraryForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const q = document.getElementById('libraryQuery').value.trim();
+            if (!q) return;
+            try {
+                const r = await fetch('/api/library/search?limit=8&q=' + encodeURIComponent(q), { headers: { 'X-API-Key': API_KEY } });
+                const out = await r.json();
+                renderLibraryResults(out.results || []);
+                if (!(out.results || []).length) libraryResults.textContent = 'Nothing found for "' + q + '".';
+                else showLibraryPage(out.results[0]);
+            } catch (err) { libraryResults.textContent = 'Search failed (' + err.message + ').'; }
+        });
+        document.getElementById('libraryHome').addEventListener('click', () => { openLibrary(); libraryFrame.src = libraryUrl('/'); });
+        document.getElementById('libraryClose').addEventListener('click', () => libraryPanel.classList.remove('open'));
+        libraryToggle.addEventListener('click', () => {
+            libraryPanel.classList.contains('open') ? libraryPanel.classList.remove('open') : openLibrary();
+        });
+
+        // ----- Thinking mode (optional): watch Harvey reason, live, in text and voice -----
+        let thinkingOn = localStorage.getItem('harvey_think') === '1';
+        let thinkingMsg = null, thinkingStart = 0;
+        const thinkBtn = document.getElementById('thinkBtn');
+        const thinkingPanel = document.getElementById('thinkingPanel');
+        const thinkingLive = document.getElementById('thinkingLive');
+
+        function renderThinkBtn() { thinkBtn.textContent = 'Show thinking: ' + (thinkingOn ? 'ON' : 'off'); }
+        function sendThinkingSetting() {
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'set_thinking', enabled: thinkingOn }));
+        }
+        thinkBtn.addEventListener('click', () => {
+            thinkingOn = !thinkingOn;
+            localStorage.setItem('harvey_think', thinkingOn ? '1' : '0');
+            renderThinkBtn();
+            sendThinkingSetting();
+        });
+        renderThinkBtn();
+
+        function handleThinking(message) {
+            if (!message.text) return;
+            if (isVoiceMode) {
+                thinkingPanel.hidden = false;
+                thinkingLive.textContent += message.text;
+                thinkingLive.scrollTop = thinkingLive.scrollHeight;
+                statusMessage.textContent = 'HARVEY IS THINKING...';
+                return;
+            }
+            if (!thinkingMsg) {
+                const loadingMsg = document.getElementById('loadingMsg');
+                if (loadingMsg) loadingMsg.remove();
+                thinkingMsg = document.createElement('div');
+                thinkingMsg.className = 'message assistant thinking-msg';
+                thinkingMsg.innerHTML = '<details open><summary>Thinking...</summary><div class="thinking-text"></div></details>';
+                thinkingStart = Date.now();
+                chatContainer.appendChild(thinkingMsg);
+            }
+            const box = thinkingMsg.querySelector('.thinking-text');
+            box.textContent += message.text;
+            box.scrollTop = box.scrollHeight;
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        // The answer has started (or the turn ended): fold the thinking away.
+        function finishThinking() {
+            if (thinkingPanel && !thinkingPanel.hidden) { thinkingPanel.hidden = true; }
+            if (thinkingLive) thinkingLive.textContent = '';
+            if (thinkingMsg) {
+                const d = thinkingMsg.querySelector('details');
+                d.open = false;
+                d.querySelector('summary').textContent = 'Thought for ' + Math.max(1, Math.round((Date.now() - thinkingStart) / 1000)) + 's (tap to read)';
+                thinkingMsg = null;
+            }
+        }
+
+        // ----- End conversation button -----
+        let muteIncoming = false;
+        const endBtn = document.getElementById('endBtn');
+
+        function endConversationNow() {
+            muteIncoming = true;
+            finishThinking();
+            try { stopSpeech(); } catch (e) {}
+            try { audioPlayer.pause(); audioPlayer.currentTime = 0; } catch (e) {}
+            try { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'interrupt' })); } catch (e) {}
+            // Stop listening without sending what was being recorded.
+            try { if (mediaRecorder) mediaRecorder.onstop = null; } catch (e) {}
+            try { if (vadState) vadState.monitoringActive = false; } catch (e) {}
+            stopConversationMode();
+            isHarveySpeaking = false;
+            micButton.classList.remove('recording');
+            micButton.querySelector('.mic-text').textContent = 'TAP TO SPEAK';
+            statusMessage.textContent = 'PRESS TO ACTIVATE';
+            endBtn.hidden = true;
+        }
+        endBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); endConversationNow(); });
+
+        setInterval(() => {
+            const busy = conversationMode || isHarveySpeaking || isRecording || isPlayingChunks;
+            endBtn.hidden = !(busy && isVoiceMode);
+        }, 250);
+
+        // Read-aloud (speaker button) state. Typed chat is silent until the user asks.
+        let currentChunkAudio = null;
+        let activeSpeech = null; // { id, btn, done }
+        const SPEAK_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+        const STOP_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+
+        function resetSpeakButton() {
+            if (activeSpeech) {
+                activeSpeech.btn.classList.remove('speaking');
+                activeSpeech.btn.innerHTML = SPEAK_ICON;
+                activeSpeech.btn.title = 'Read this aloud';
+                activeSpeech = null;
+            }
+        }
+
+        function stopSpeech() {
+            audioChunkQueue.forEach(c => URL.revokeObjectURL(c.url));
+            audioChunkQueue = [];
+            if (currentChunkAudio) {
+                currentChunkAudio.onended = null;
+                currentChunkAudio.onerror = null;
+                currentChunkAudio.pause();
+                currentChunkAudio = null;
+            }
+            isPlayingChunks = false;
+            resetSpeakButton();
+        }
+
+        function addSpeakButton(messageDiv) {
+            const bubble = messageDiv.querySelector('.message-bubble');
+            if (!bubble || messageDiv.querySelector('.speak-btn')) return;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'speak-btn';
+            btn.title = 'Read this aloud';
+            btn.setAttribute('aria-label', 'Read this message aloud');
+            btn.innerHTML = SPEAK_ICON;
+            btn.addEventListener('click', () => {
+                if (activeSpeech && activeSpeech.btn === btn) { stopSpeech(); return; }
+                muteIncoming = false;
+                const text = bubble.textContent.trim();
+                if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
+                stopSpeech();
+                const id = Date.now() + '-' + Math.random().toString(36).slice(2);
+                activeSpeech = { id, btn, done: false };
+                btn.classList.add('speaking');
+                btn.innerHTML = STOP_ICON;
+                btn.title = 'Stop reading';
+                ws.send(JSON.stringify({ type: 'speak_text', id, text }));
+            });
+            bubble.insertAdjacentElement('afterend', btn);
+        }
+
+        function handleSpeechDone(message) {
+            if (!activeSpeech || activeSpeech.id !== message.speech_id) return;
+            activeSpeech.done = true;
+            const mine = activeSpeech;
+            // Leave the stop button showing until the last sentence has finished playing.
+            const wait = setInterval(() => {
+                if (activeSpeech !== mine) { clearInterval(wait); return; }
+                if (!isPlayingChunks && audioChunkQueue.length === 0) {
+                    clearInterval(wait);
+                    resetSpeakButton();
+                    if (!conversationMode) statusMessage.textContent = 'PRESS TO ACTIVATE';
+                }
+            }, 150);
+        }
+
         // Handle first token
         function handleFirstToken(time_ms) {
             console.log(`⚡ TIME TO FIRST TOKEN: ${time_ms}ms`);
@@ -2313,6 +2699,10 @@
         // Handle streaming audio chunk
         async function handleAudioChunk(message) {
             console.log(`Received audio chunk ${message.chunk_index}: "${message.sentence}"`);
+            // A read-aloud that was stopped (or replaced) must not play late chunks.
+            if (message.speech_id && (!activeSpeech || activeSpeech.id !== message.speech_id)) return;
+            if (!message.speech_id && muteIncoming) return;
+            if (!message.speech_id) finishThinking();
 
             try {
                 // Decompress audio
@@ -2347,6 +2737,7 @@
         async function playNextChunk() {
             if (audioChunkQueue.length === 0) {
                 isPlayingChunks = false;
+                currentChunkAudio = null;
                 return;
             }
 
@@ -2357,6 +2748,7 @@
             statusMessage.textContent = 'HARVEY SPEAKING...';
 
             const audio = new Audio(chunk.url);
+            currentChunkAudio = audio;
 
             audio.onended = () => {
                 URL.revokeObjectURL(chunk.url);
@@ -2382,6 +2774,7 @@
 
         // Handle audio complete
         function handleAudioComplete(message) {
+            finishThinking();
             console.log('Audio streaming complete');
             console.log('Full response text:', message.text);
 
@@ -2390,6 +2783,7 @@
             // only get stripped once the full response has been generated)
             if (currentAssistantBubble) {
                 currentAssistantBubble.querySelector('.message-bubble').textContent = message.text;
+                addSpeakButton(currentAssistantBubble);
                 if (message.latency_ms != null) {
                     currentAssistantBubble.querySelector('.message-meta').textContent = `⚡ ${message.latency_ms}ms`;
                 }
@@ -2455,6 +2849,7 @@
             chatInput.value = '';
 
             // Reset any stale streamed-bubble state from a prior turn
+            thinkingMsg = null;
             currentAssistantBubble = null;
             currentAssistantRawText = '';
 
@@ -2475,9 +2870,13 @@
             chatContainer.scrollTop = chatContainer.scrollHeight;
 
             console.log('Sending text message to server...');
+            muteIncoming = false;
+            stopSpeech();
+            // Typed chat stays silent; the speaker button on a reply reads it aloud.
             ws.send(JSON.stringify({
                 type: 'text',
-                text: text
+                text: text,
+                speak: false
             }));
         }
 
@@ -2523,6 +2922,7 @@
             `;
 
             chatContainer.appendChild(messageDiv);
+            if (sender === 'assistant') addSpeakButton(messageDiv);
             chatContainer.scrollTop = chatContainer.scrollHeight;
         }
 

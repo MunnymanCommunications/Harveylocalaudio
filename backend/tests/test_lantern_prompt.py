@@ -35,8 +35,29 @@ class LanternPromptTest(unittest.TestCase):
 
     def test_prompt_has_no_personal_details(self):
         text = (BACKEND / "prompts" / "ember.txt").read_text()
-        for word in ("Nicholas", "Catalina", "Elite Card", "Munn", "Munnyman"):
+        # the creator credit ("created by Nicholas Munn") is intended; nothing else personal may ship
+        for word in ("Catalina", "Elite Card", "Munnyman"):
             self.assertNotIn(word, text)
+        self.assertEqual(text.count("Nicholas"), 1)
+        self.assertIn("created by Nicholas Munn", text)
+        self.assertIn("Google DeepMind", text)
+        self.assertIn("Input Output", text)
+        self.assertIn("Helpful Assistant Ready to Virtually Excel You", text)
+
+    def test_older_mac_edition_prompt_names_its_own_model(self):
+        text = (BACKEND / "prompts" / "ember-mac13.txt").read_text()
+        self.assertIn("created by Nicholas Munn", text)
+        self.assertEqual(text.count("Nicholas"), 1)
+        self.assertIn("Qwen", text)
+        self.assertIn("Alibaba Cloud", text)
+        self.assertNotIn("Google DeepMind", text)
+        self.assertNotIn("Gemma", text)
+        self.assertIn("Input Output", text)
+        os.environ["LANTERN_EDITION"] = "ember-mac13"
+        try:
+            self.assertIn("Qwen", self.cfg()["conversation"]["system_prompt"])
+        finally:
+            os.environ.pop("LANTERN_EDITION", None)
 
     def test_reference_library_is_switched_on(self):
         c = self.cfg()

@@ -231,6 +231,16 @@ TOOL_SCHEMAS = [
 ]
 
 
+LIBRARY_TOOL_SCHEMAS = [
+    _fn("search_library", "Search the offline survival and medical library on this computer (encyclopedia articles, "
+        "military medical manuals, preparedness guides). Use it for any first aid, medical, water, food, shelter or "
+        "survival question you are not completely sure about. The best page opens on the user's screen.",
+        {"query": {"type": "string", "description": "Key words, e.g. 'tourniquet' or 'purify water'"}}, ["query"]),
+    _fn("open_library_page", "Bring a library page up on the user's screen so they can read it themselves.",
+        {"title": {"type": "string", "description": "The page title or topic, e.g. 'Emergency tourniquet'"}}, ["title"]),
+]
+
+
 class AgentTools:
     """Runs the tools the model asks for. File tools stay inside the existing sandbox."""
 
@@ -258,9 +268,11 @@ class AgentTools:
             return f"Several remembered topics match '{topic}': {', '.join(hits[:6])}. Ask which one to forget."
         return out
 
-    def __init__(self, tool_manager, memory_manager):
+    def __init__(self, tool_manager, memory_manager, library=None):
         self.tm = tool_manager
         self.memory = memory_manager
+        self.library = library
+        self.ui_events: List[Dict[str, Any]] = []      # things for the page to show (e.g. open a library page)
         self._impl: Dict[str, Callable[..., str]] = {
             "calculator": lambda expression="", **_: calculate(expression),
             "get_datetime": lambda **_: self.tm.get_datetime(),
@@ -271,7 +283,34 @@ class AgentTools:
             "list_files": lambda path=".", **_: self.tm.list_files(path=path),
             "read_file": lambda path="", **_: self.tm.read_file(path=path),
             "write_file": lambda path="", content="", **_: self.tm.write_file(path=path, content=content),
+            "search_library": lambda query="", **_: self._search_library(query),
+            "open_library_page": lambda title="", **_: self._open_library_page(title),
         }
+
+    # ---- offline library (Kiwix)
+    def _search_library(self, query: str) -> str:
+        if not self.library or not self.library.available():
+            return "The offline library is not available right now."
+        results = self.library.search(query, limit=3)
+        if not results:
+            return f"The library has nothing on '{query}'. Answer from what you know and say you are not sure."
+        self.ui_events.append({"type": "library_results", "query": query, "results": results, "open": results[0]["url"]})
+        lines = [f"{i}. {r['title']} ({r['book']}): {r['snippet']}" for i, r in enumerate(results, 1)]
+        return ("Library results (the first page is now open on the user's screen):\n" + "\n".join(lines) +
+                "\nAnswer from these results, keep any numbers and warnings exactly, and say which page you used.")
+
+    def _open_library_page(self, title: str) -> str:
+        if not self.library or not self.library.available():
+            return "The offline library is not available right now."
+        results = self.library.search(title, limit=1)
+        if not results:
+            return f"No library page found for '{title}'."
+        self.ui_events.append({"type": "library_results", "query": title, "results": results, "open": results[0]["url"]})
+        return f"Opened '{results[0]['title']}' ({results[0]['book']}) on the user's screen."
+
+    def take_ui_events(self) -> List[Dict[str, Any]]:
+        events, self.ui_events = self.ui_events, []
+        return events
 
     def run(self, name: str, arguments: Any) -> str:
         if isinstance(arguments, str):

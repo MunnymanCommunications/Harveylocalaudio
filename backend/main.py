@@ -332,6 +332,35 @@ async def history_session(session_id: str, authenticated: bool = Depends(verify_
     return {"session_id": session_id, "turns": audio_pipeline.history.session_turns(session_id)}
 
 
+@app.post("/api/history/sessions/{session_id}/resume")
+async def history_resume(session_id: str, authenticated: bool = Depends(verify_api_key)):
+    """Pick up a past conversation: its latest turns (within a size limit) become Harvey's context again."""
+    if not audio_pipeline:
+        raise HTTPException(status_code=503, detail="Pipeline not ready")
+    result = audio_pipeline.resume_session(session_id)
+    if result["total"] == 0:
+        raise HTTPException(status_code=404, detail="No such conversation")
+    return result
+
+
+@app.get("/api/library/status")
+async def library_status(authenticated: bool = Depends(verify_api_key)):
+    """Is the offline library (Kiwix) running, where is it, and what is in it."""
+    lib = audio_pipeline.library if audio_pipeline else None
+    if not lib or not lib.available():
+        return {"available": False}
+    return {"available": True, "port": int(lib.base.rsplit(":", 1)[-1]), "books": lib.books()}
+
+
+@app.get("/api/library/search")
+async def library_search(q: str, limit: int = 8, authenticated: bool = Depends(verify_api_key)):
+    lib = audio_pipeline.library if audio_pipeline else None
+    if not lib or not lib.available():
+        raise HTTPException(status_code=503, detail="Library not available")
+    results = await asyncio.to_thread(lib.search, q, max(1, min(limit, 20)))
+    return {"query": q, "results": results}
+
+
 @app.get("/config")
 async def get_config(authenticated: bool = Depends(verify_api_key)):
     """Get current configuration (excluding sensitive data)"""
@@ -381,6 +410,8 @@ async def websocket_audio_endpoint(websocket: WebSocket, api_key: str = None):
     streaming_mode = False
 
     logger.info(f"New WebSocket connection: {conn_id}")
+    if audio_pipeline:
+        audio_pipeline.ui_sink = websocket.send_json     # library pages the AI opens go to this page
 
     try:
         # Send welcome message
@@ -467,6 +498,17 @@ async def websocket_audio_endpoint(websocket: WebSocket, api_key: str = None):
                 elif message_type == 'text':
                     # Process text input (for testing)
                     await handle_text_message(websocket, data)
+
+                elif message_type == 'set_thinking':
+                    # "Show thinking" switch in the settings menu (applies to text and voice)
+                    if audio_pipeline:
+                        audio_pipeline.set_thinking(bool(data.get('enabled')))
+                    await websocket.send_json({"type": "thinking_mode",
+                                               "enabled": bool(data.get('enabled'))})
+
+                elif message_type == 'speak_text':
+                    # Speaker button on a chat reply
+                    await handle_speak_text(websocket, data)
 
                 elif message_type == 'configure':
                     # Update configuration
@@ -555,6 +597,9 @@ async def handle_audio_message(websocket: WebSocket, data: dict):
         async def on_first_token(time_ms: int):
             await websocket.send_json({"type": "first_token", "time_ms": time_ms})
 
+        async def on_thinking(text: str):
+            await websocket.send_json({"type": "thinking", "text": text})
+
         async def on_audio_chunk(audio_bytes: bytes, sentence_text: str, chunk_index: int):
             compressed = zlib.compress(audio_bytes, level=6)
             await websocket.send_json({
@@ -570,7 +615,8 @@ async def handle_audio_message(websocket: WebSocket, data: dict):
             context=context,
             on_audio_chunk=on_audio_chunk,
             on_first_token=on_first_token,
-            on_token=on_token
+            on_token=on_token,
+            on_thinking=on_thinking
         )
 
         latency_ms = int((time.time() - start_time) * 1000)
@@ -599,12 +645,17 @@ async def handle_text_message(websocket: WebSocket, data: dict):
 
     try:
         text_input = data.get('text', '')
+        # Typed chat is silent unless the page asks for speech ('speak': true or the speaker button).
+        speak = bool(data.get('speak', True))
 
         async def on_token(token: str):
             await websocket.send_json({"type": "token", "text": token})
 
         async def on_first_token(time_ms: int):
             await websocket.send_json({"type": "first_token", "time_ms": time_ms})
+
+        async def on_thinking(text: str):
+            await websocket.send_json({"type": "thinking", "text": text})
 
         async def on_audio_chunk(audio_bytes: bytes, sentence_text: str, chunk_index: int):
             compressed = zlib.compress(audio_bytes, level=6)
@@ -620,7 +671,9 @@ async def handle_text_message(websocket: WebSocket, data: dict):
             text_input,
             on_audio_chunk=on_audio_chunk,
             on_first_token=on_first_token,
-            on_token=on_token
+            on_token=on_token,
+            speak=speak,
+            on_thinking=on_thinking
         )
 
         latency_ms = int((time.time() - start_time) * 1000)
@@ -637,6 +690,34 @@ async def handle_text_message(websocket: WebSocket, data: dict):
             "type": "error",
             "message": f"Text processing failed: {str(e)}"
         })
+
+
+async def handle_speak_text(websocket: WebSocket, data: dict):
+    """Read one chat message aloud (the speaker button), a sentence at a time."""
+    speech_id = data.get('id')
+    try:
+        text = str(data.get('text') or '')[:8000]
+        sentences = [s for s in re.split(r'(?<=[.!?])\s+|\n+', text) if s.strip()]
+        for index, sentence in enumerate(sentences):
+            spoken = audio_pipeline._speakable(sentence)
+            if not spoken:
+                continue
+            audio_bytes = await audio_pipeline.tts.synthesize(spoken)
+            await websocket.send_json({
+                "type": "audio_chunk",
+                "speech_id": speech_id,
+                "chunk_index": index,
+                "sentence": spoken,
+                "audio": base64.b64encode(zlib.compress(audio_bytes, level=6)).decode('utf-8'),
+                "compressed": True
+            })
+    except Exception as e:
+        logger.error(f"Error reading message aloud: {e}", exc_info=True)
+    finally:
+        try:
+            await websocket.send_json({"type": "speech_done", "speech_id": speech_id})
+        except Exception:
+            pass
 
 
 async def handle_config_message(websocket: WebSocket, data: dict):
