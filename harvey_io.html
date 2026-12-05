@@ -1091,7 +1091,9 @@
 
         // VAD (Voice Activity Detection) configuration
         const VAD_CONFIG = {
-            energyThreshold: 0.01,      // Minimum energy to detect speech
+            minSpeechRise: 0.008,       // speech is at least this much (RMS) above the room's background...
+            speechRatio: 2.5,           // ...and at least this many times louder than it
+            quietFraction: 0.2,         // quiet again = back within this fraction of the way from background to voice
             silenceDuration: 1200,       // 1.2s of silence ends turn (as requested)
             maxRecordingDuration: 15000, // 15s maximum (safety)
             minRecordingDuration: 500    // 0.5s minimum
@@ -1820,6 +1822,42 @@
             }
         }
 
+        // Harvey's sentences play through the page's AudioContext. Safari refuses to start a new <audio> element
+        // unless the user has just clicked, but a context that one click unlocked may make sound at any later time.
+        function ensureAudioContext() {
+            if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
+            return audioContext;
+        }
+        ['pointerdown', 'touchend', 'keydown'].forEach(type => document.addEventListener(type, ensureAudioContext, true));
+
+        // One spoken sentence, with the parts of an <audio> element the page uses: play(), pause(), onended.
+        function spokenClip(url) {
+            let source = null, stopped = false;
+            const clip = {
+                onended: null,
+                async play() {
+                    const ctx = ensureAudioContext();
+                    if (ctx.state !== 'running') {
+                        await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 1500))]);
+                        if (ctx.state !== 'running') throw new Error('the browser is blocking sound; click the page once');
+                    }
+                    const buffer = await ctx.decodeAudioData(await (await fetch(url)).arrayBuffer());
+                    if (stopped) return;
+                    source = ctx.createBufferSource();
+                    source.buffer = buffer;
+                    source.connect(ctx.destination);
+                    source.onended = () => { if (!stopped && clip.onended) clip.onended(); };
+                    source.start();
+                },
+                pause() {
+                    stopped = true;
+                    if (source) { try { source.stop(); } catch (e) { /* already finished */ } }
+                }
+            };
+            return clip;
+        }
+
         // Toggle conversation mode
         async function toggleConversationMode() {
             console.log('🎯 toggleConversationMode called');
@@ -2012,6 +2050,31 @@
             }
         }
 
+        // End-of-speech detector. No fixed volume: it follows the room's background level and the speaker's level,
+        // so a fan, a noisy room or a microphone that boosts itself cannot stop the silence countdown from starting.
+        // VAD-DETECTOR-START
+        function createEndpointer(cfg) {
+            let first = null, last = null, level = 0, floor = null, peak = 0, heard = false, quietSince = null;
+            return function (rms, now) {
+                if (first === null) { first = now; last = now; }
+                const dt = now - last;
+                last = now;
+                if (now - first < 250 || rms <= 0) return { heard: false, quietMs: 0 };   // microphone still opening
+                level = floor === null ? rms : level + (rms - level) * Math.min(1, dt / 100);
+                if (floor === null || level < floor) floor = level;
+                else floor += (level - floor) * Math.min(1, dt / 10000);                  // follow a room that gets louder
+                peak = Math.max(level, floor + (peak - floor) * Math.pow(0.5, dt / 4000));
+                if (peak > Math.max(floor * cfg.speechRatio, floor + cfg.minSpeechRise)) heard = true;
+                if (heard && level < floor + (peak - floor) * cfg.quietFraction) {
+                    if (quietSince === null) quietSince = now;
+                } else {
+                    quietSince = null;
+                }
+                return { heard: heard, quietMs: quietSince === null ? 0 : now - quietSince };
+            };
+        }
+        // VAD-DETECTOR-END
+
         // Monitor voice activity and detect silence
         function monitorVoiceActivity() {
             if (!vadState.analyser || !isRecording) {
@@ -2019,44 +2082,35 @@
             }
 
             vadState.monitoringActive = true;
-            const bufferLength = vadState.analyser.frequencyBinCount;
-            const dataArray = new Uint8Array(bufferLength);
+            const samples = new Float32Array(vadState.analyser.fftSize);
+            const endpointer = createEndpointer(VAD_CONFIG);
 
             function checkVAD() {
                 if (!vadState.monitoringActive || !isRecording || !conversationMode) {
                     return;
                 }
 
-                // Get audio energy level
-                vadState.analyser.getByteFrequencyData(dataArray);
-                const energy = dataArray.reduce((sum, val) => sum + val, 0) / bufferLength / 255;
+                // Loudness right now (RMS of the waveform)
+                vadState.analyser.getFloatTimeDomainData(samples);
+                const rms = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
 
                 const now = Date.now();
                 const recordingDuration = now - vadState.recordingStart;
+                const state = endpointer(rms, now);
+                vadState.isDetectingSpeech = state.heard;
 
-                // Speech detected
-                if (energy > VAD_CONFIG.energyThreshold) {
-                    vadState.isDetectingSpeech = true;
-                    vadState.silenceStart = null;
-                    statusMessage.textContent = 'LISTENING... 🎤';
-                }
-                // Silence detected after speech
-                else if (vadState.isDetectingSpeech) {
-                    if (!vadState.silenceStart) {
-                        vadState.silenceStart = now;
-                        console.log('Silence started');
-                    }
-
-                    const silenceDuration = now - vadState.silenceStart;
-                    const silenceSeconds = (silenceDuration / 1000).toFixed(1);
-                    statusMessage.textContent = `LISTENING... (silence ${silenceSeconds}s)`;
+                // Silence after speech: count it down
+                if (state.heard && state.quietMs > 0) {
+                    statusMessage.textContent = `LISTENING... (silence ${(state.quietMs / 1000).toFixed(1)}s)`;
 
                     // End turn if silence threshold reached
-                    if (silenceDuration >= VAD_CONFIG.silenceDuration) {
+                    if (state.quietMs >= VAD_CONFIG.silenceDuration) {
                         console.log('Silence threshold reached, ending turn');
                         stopRecordingVAD();
                         return;
                     }
+                } else {
+                    statusMessage.textContent = 'LISTENING... 🎤';
                 }
 
                 // Safety: maximum duration
@@ -2747,7 +2801,7 @@
             console.log(`Playing chunk ${chunk.index}: "${chunk.sentence}"`);
             statusMessage.textContent = 'HARVEY SPEAKING...';
 
-            const audio = new Audio(chunk.url);
+            const audio = spokenClip(chunk.url);
             currentChunkAudio = audio;
 
             audio.onended = () => {
@@ -2756,19 +2810,14 @@
                 playNextChunk();
             };
 
-            audio.onerror = (error) => {
-                console.error('Audio playback error:', error);
-                URL.revokeObjectURL(chunk.url);
-                // Try next chunk
-                playNextChunk();
-            };
-
             try {
                 await audio.play();
             } catch (error) {
                 console.error('Error playing audio:', error);
                 URL.revokeObjectURL(chunk.url);
-                playNextChunk();
+                if (currentChunkAudio !== audio) return;                       // stopped meanwhile
+                statusMessage.textContent = 'NO SOUND: ' + error.message;      // say so instead of skipping silently
+                setTimeout(playNextChunk, 2500);
             }
         }
 

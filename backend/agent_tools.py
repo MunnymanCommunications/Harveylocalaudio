@@ -212,15 +212,15 @@ TOOL_SCHEMAS = [
     _fn("save_memory", "Permanently remember a fact about the user or their world. Use when told something "
         "worth remembering, or when the user corrects or updates a fact (save the new value under the same topic; "
         "it replaces the old one).",
-        {"topic": {"type": "string", "description": "Short label, e.g. 'Catalina birthday'"},
-         "fact": {"type": "string", "description": "The fact itself, e.g. 'November 26, 1998'"}},
+        {"topic": {"type": "string", "description": "Short label, e.g. 'Mum birthday'"},
+         "fact": {"type": "string", "description": "The fact itself, e.g. 'March 3'"}},
         ["topic", "fact"]),
     _fn("delete_memory", "Forget a remembered fact when the user asks you to forget or delete it.",
         {"topic": {"type": "string", "description": "The topic of the fact to forget, e.g. 'spare key'"}},
         ["topic"]),
     _fn("search_memory", "Look up remembered facts about something (people, places, plans, numbers) "
         "when they are not already in your list of facts.",
-        {"query": {"type": "string", "description": "What to look for, e.g. 'Catalina birthday'"}},
+        {"query": {"type": "string", "description": "What to look for, e.g. 'Mum birthday'"}},
         ["query"]),
     _fn("list_files", "List files in Harvey's workspace folder.",
         {"path": {"type": "string", "description": "Folder inside the workspace, default '.'"}}),

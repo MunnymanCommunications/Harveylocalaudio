@@ -5,7 +5,7 @@ Lantern mode is ON only when LANTERN_HOME or LANTERN_DATA is set (the Lantern la
 Without them nothing here changes Harvey iO's normal behaviour, except that the few app-specific
 variables below are honoured whenever they are set.
 
-Contract: /home/nic/Nexus-platform/lantern/ARCHITECTURE.md (branch claude/lantern-offline).
+Contract: lantern/ARCHITECTURE.md in the Nexus platform repository.
 
 Environment variables
   LANTERN_HOME        install root (models/, app/, data/ ...)
@@ -182,6 +182,10 @@ def apply_env(config: Dict[str, Any]) -> Dict[str, Any]:
         tts["voice_path"] = env["PIPER_VOICE"]
     if tts.get("voice_path"):
         tts["voice"] = Path(tts["voice_path"]).stem
+    # Words the speech recogniser should expect. The developer's own list names people and companies and must not
+    # shape what a customer's speech is heard as.
+    if lantern:
+        stt["initial_prompt"] = "Harvey, Nexus."
     return config
 
 

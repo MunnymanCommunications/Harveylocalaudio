@@ -15,6 +15,8 @@ from typing import Dict, Any, Optional
 import numpy as np
 
 import lantern_env
+import memory_forget
+import name_intro
 from stt_engine import WhisperSTT, create_stt
 from llm_client import OllamaClient
 from tts_engine_local import LocalPiperTTS as CoquiTTS  # Using Piper TTS (Python 3.12 compatible)
@@ -41,6 +43,14 @@ TOOL_PATTERN = re.compile(r'\[TOOL:\s*(\w+)(?:\s*\|\s*(.+?))?\s*\]', re.IGNORECA
 
 # Memory intents in what the user said. Small models sometimes answer "I've forgotten that" without
 # calling the tool, so these drive a nudge before the reply and a safety net after it.
+TIME_RE = re.compile(r"\b(what time|time is it|(the|current) time|what hour|how late is it|o'?clock|"
+                     r"how (long|many (hours|minutes))\b.{0,20}\b(until|till|before))\b", re.IGNORECASE)
+# A plain "what time is it": the app answers from the clock. Small models repeat a time from earlier in the chat.
+PLAIN_TIME_RE = re.compile(r"^\W*(?:(?:hey|hi|ok|okay|harvey|please|and|so)\W+)*(?:what(?:'s| is)? (?:the )?(?:current )?time(?: is it)?|"
+                           r"what time is it|do you (?:know|have) the time|(?:can|could) you tell me (?:the time|what time it is)|"
+                           r"tell me the time)(?:\W+(?:now|right now|please|harvey|today))*\W*$", re.IGNORECASE)
+URGENT_RE = re.compile(r"\b(bleed\w*|blood|hurt\w*|pain|burn\w*|breath\w*|chok\w*|unconscious|emergency|dying|dead|help me|"
+                       r"broken|fire|poison\w*|overdos\w*|attack|stroke|seizure|drown\w*|injur\w*)\b", re.IGNORECASE)
 DONT_FORGET_RE = re.compile(r"\b(don'?t|do not|never)\s+forget\b", re.IGNORECASE)
 FORGET_RE = re.compile(r"\b(forget|erase)\b|\b(delete|remove|wipe)\b.{0,40}\b(memory|memories|remember|fact)", re.IGNORECASE)
 REMEMBER_RE = re.compile(r"(^|[,.!?]\s*|\b(please|can you|could you|i want you to|harvey,?)\s+)"
@@ -245,13 +255,12 @@ class AudioPipeline:
         context = context or {}
         parts = [self.system_prompt]
 
-        # Always inject server-side date/time
-        client_datetime = context.get('current_datetime', '')
-        server_datetime = datetime.now().strftime("%A, %B %d, %Y at %I:%M:%S %p")
-        if client_datetime:
-            parts.append(f"\nCurrent date and time (from user's device): {client_datetime}")
-        else:
-            parts.append(f"\nCurrent date and time: {server_datetime}")
+        # Today's date, deliberately without the time of day: a clock to the second here would make these instructions
+        # different on every turn, so the model would have to read all of them again (many seconds on a slow
+        # computer). The time has its own tool. The server and the page run on the same computer, so the server's date
+        # is used for typed and spoken turns alike.
+        today = datetime.now().strftime("%A, %B %d, %Y")
+        parts.append(f"\nToday's date: {today} (use get_datetime for the time of day)")
 
         # Inject memory contents. When asked what he remembers, Harvey should read these out.
         if memory_context is None:
@@ -414,6 +423,12 @@ class AudioPipeline:
             for call in calls:
                 fn = call.get("function", {})
                 self._turn_tools.append(fn.get("name", ""))
+                if update_intent and fn.get("name") == "save_memory" and lantern_env.lantern_mode():
+                    args = fn.get("arguments") or {}
+                    if isinstance(args, dict):
+                        original = memory_forget.same_entry(str(args.get("topic", "")), str(args.get("fact", "")), forget_candidates)
+                        if original:      # a correction filed under a new label would leave the old fact behind
+                            fn = {**fn, "arguments": {**args, "topic": original}}
                 result = await asyncio.to_thread(self.agent_tools.run, fn.get("name", ""), fn.get("arguments", {}))
                 messages.append({"role": "tool", "tool_name": fn.get("name", ""), "content": result})
                 for event in self.agent_tools.take_ui_events():
@@ -461,6 +476,11 @@ class AudioPipeline:
         if not topic or not fact:
             logger.warning("Memory fallback: could not extract a topic and a fact")
             return
+        if lantern_env.lantern_mode() and UPDATE_RE.search(user_text) and hasattr(self.memory, "search"):
+            try:                  # a correction filed under a new label would leave the old fact behind
+                topic = memory_forget.same_entry(topic, fact, await asyncio.to_thread(self.memory.search, user_text, 5)) or topic
+            except Exception as e:
+                logger.warning(f"Could not look up the fact being corrected: {e}")
         result = await asyncio.to_thread(self.memory.remember, topic, fact)
         logger.info(f"🧠 remember requested but the model didn't call save_memory; saved '{topic}' directly -> {result}")
 
@@ -605,6 +625,52 @@ class AudioPipeline:
 
         return response
 
+    async def _take_name(self, user_input: str):
+        """The name in this message (saved to memory), or None. A bare "Sam." counts right after Harvey asked."""
+        asked_just_now, self._asked_name = getattr(self, "_asked_name", False), False
+        if not lantern_env.lantern_mode():
+            return None
+        name = name_intro.find_name(user_input, asked_just_now)
+        if name:
+            try:
+                result = await asyncio.to_thread(self.memory.remember, name_intro.TOPIC, f"The user's name is {name}.")
+                logger.info(f"🧠 saved the user's name -> {result}")
+            except Exception as e:
+                logger.warning(f"Could not save the user's name: {e}")
+                return None
+        return name
+
+    async def _should_ask_name(self, reply: str) -> bool:
+        """True once per install, while no name is remembered. Records that the question has been asked."""
+        if not lantern_env.lantern_mode() or "your name?" in reply.lower():
+            return False
+        flag = lantern_env.data_dir() / "name-asked"
+        try:
+            if flag.exists() or name_intro.knows_name(await asyncio.to_thread(self.memory.list_all)):
+                return False
+            flag.write_text("asked\n")
+        except Exception as e:
+            logger.warning(f"Name question skipped: {e}")
+            return False
+        self._asked_name = True
+        return True
+
+    async def _time_stream(self):
+        now = datetime.now()
+        yield f"It is {now.strftime('%I:%M %p').lstrip('0')} on {now.strftime('%A, %B')} {now.day}."
+
+    async def _forget_stream(self, said):
+        """Answer a "forget ..." request from what was really deleted, not from what the model claims."""
+        try:
+            reply, deleted = await asyncio.to_thread(memory_forget.handle, said, self.memory)
+        except Exception as e:
+            logger.error(f"Forget request failed: {e}")
+            reply, deleted = "I could not delete that just now, so it is still saved.", False
+        if deleted:                       # the chat so far still holds the fact: start the model's context afresh
+            self.conversation_history = self.conversation_history[-1:]
+        logger.info(f"🧠 forget request {sorted(said)} -> {'deleted' if deleted else 'nothing deleted'}")
+        yield reply
+
     async def generate_response_with_progressive_tts(
         self,
         user_input: str,
@@ -655,9 +721,20 @@ class AudioPipeline:
             if msg.get('content', '').strip()
         ]
 
+        # First-run introduction: if this message gives the person's name, save it before memory is read.
+        given_name = await self._take_name(user_input)
+
         # Build enhanced system prompt with date, memory, and tools (memory read off the event loop)
         memory_context = await asyncio.to_thread(self.memory.get_memory_context, user_input)
         system_content = self._build_enhanced_system_prompt(context, memory_context)
+
+        if given_name:
+            system_content += (f"\n\nThe user's name is {given_name} and it is already saved: do not call save_memory "
+                               "for the name. Greet them by name in one short sentence.")
+        if TIME_RE.search(user_input):      # only now: a clock in every turn would slow every reply (see above)
+            system_content += (f"\n\nThe time right now is {datetime.now().strftime('%I:%M %p').lstrip('0')}. "
+                               "Use exactly this time.")
+        without_notes = system_content
 
         # Augment with SurvivalRAG if available
         if self.survival_rag:
@@ -689,7 +766,11 @@ class AudioPipeline:
 
         self._thinking_cb = on_thinking
         try:
-            async for chunk in self._agent_stream(messages):
+            forget = memory_forget.request(user_input) if lantern_env.lantern_mode() else None
+            source = self._forget_stream(forget) if forget is not None else self._agent_stream(messages)
+            if forget is None and lantern_env.lantern_mode() and PLAIN_TIME_RE.match(user_input.strip().replace("\u2019", "'")):
+                source = self._time_stream()
+            async for chunk in source:
                 # Measure time to first token
                 if first_token_time is None:
                     first_token_time = time.time() - stream_start
@@ -750,6 +831,23 @@ class AudioPipeline:
 
                 except Exception as e:
                     logger.error(f"TTS failed for final fragment: {e}")
+
+            # First run: after helping with what they said, ask their name (once, never in an emergency).
+            urgent = system_content != without_notes or bool(URGENT_RE.search(user_input))
+            if not given_name and not urgent and await self._should_ask_name(''.join(response_chunks)):
+                question = name_intro.QUESTION
+                response_chunks.append(question)
+                if on_token:
+                    await on_token(question)
+                if speak:
+                    try:
+                        audio_chunk = await self.tts.synthesize(question.strip())
+                        audio_chunks.append(audio_chunk)
+                        sentence_count += 1
+                        if on_audio_chunk:
+                            await on_audio_chunk(audio_chunk, question.strip(), sentence_count - 1)
+                    except Exception as e:
+                        logger.error(f"TTS failed for the name question: {e}")
 
             # Combine all text chunks
             response = ''.join(response_chunks)
