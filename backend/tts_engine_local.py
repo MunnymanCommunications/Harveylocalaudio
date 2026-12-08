@@ -101,14 +101,14 @@ class LocalPiperTTS:
             if not self.voice_model_path.exists():
                 raise FileNotFoundError(f"Piper voice model not found at {self.voice_model_path}")
             worker = PiperWorker(self.voice_model_path)
+            self.voice = worker                  # kept even if it fails now: each sentence tries to start it again
             await asyncio.get_event_loop().run_in_executor(None, worker.start)
-            self.voice = worker
             self.sample_rate = worker.sample_rate or self.sample_rate
             logger.info("Local Piper TTS initialized successfully")
             logger.info(f"Sample rate: {self.sample_rate}Hz")
         except Exception as e:
-            logger.error(f"Failed to initialize Local Piper TTS: {e}")
-            raise
+            # A broken voice must not stop Harvey from opening: answers still show as text.
+            logger.error(f"Failed to initialize Local Piper TTS (spoken replies may be silent): {e}")
 
     async def cleanup(self):
         """Cleanup resources"""

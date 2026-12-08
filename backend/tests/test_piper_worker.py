@@ -15,6 +15,7 @@ import textwrap
 import unittest
 import wave
 from pathlib import Path
+from unittest import mock
 
 BACKEND = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND))
@@ -101,6 +102,24 @@ class FakeWorkerTest(unittest.TestCase):
                 w.synthesize("hi")
         finally:
             T.PiperWorker.REQUEST_TIMEOUT_S = old
+
+    def test_works_where_select_cannot_read_pipes(self):
+        # Windows: select() raises for anything but a network socket. The voice must not depend on it.
+        broken = OSError(10038, "An operation was attempted on something that is not a socket")
+        with mock.patch("select.select", side_effect=broken):
+            w = self.worker("ok")
+            w.start()
+            text = "x" * 3_000_000                          # far more than one pipe buffer
+            self.assertEqual(w.synthesize(text), b"WAV:" + text.encode() + b":1.00")
+
+    def test_a_broken_voice_does_not_stop_harvey_opening(self):
+        async def run():
+            tts = T.LocalPiperTTS({"voice_path": str(self.voice)})
+            with mock.patch.object(T.PiperWorker, "_spawn", side_effect=OSError("no voice program")):
+                await tts.initialize()
+                self.assertTrue((await tts.synthesize("hello")).startswith(b"RIFF"))   # silence, not a crash
+            await tts.cleanup()
+        asyncio.run(run())
 
     def test_engine_end_to_end_with_fake(self):
         async def run():
