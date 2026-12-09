@@ -181,7 +181,8 @@ class OllamaClient:
             payload.pop("think")
         if self.num_gpu is not None:  # e.g. 0 = keep the model on the CPU (testing next to Harvey Voice)
             payload["options"]["num_gpu"] = self.num_gpu
-        timeout = aiohttp.ClientTimeout(total=300, sock_read=120)
+        # Slow computers can be quiet for minutes while they read a long chat, and a long answer can take many minutes.
+        timeout = aiohttp.ClientTimeout(total=1800, sock_read=600)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             for attempt in (1, 2, 3):
                 async with session.post(f"{self.base_url}/api/chat", json=payload) as resp:

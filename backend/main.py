@@ -638,6 +638,14 @@ async def handle_audio_message(websocket: WebSocket, data: dict):
         })
 
 
+def friendly_error(e: Exception) -> str:
+    """What the person sees when a reply fails: plain words, not a library message."""
+    if isinstance(e, asyncio.TimeoutError) or "Timeout" in type(e).__name__:
+        return ("Harvey took too long to answer, so he stopped waiting. This computer may be busy or low on memory. "
+                "Close other programs and try again, or ask something shorter.")
+    return f"Harvey could not answer: {e}"
+
+
 async def handle_text_message(websocket: WebSocket, data: dict):
     """Handle text-only message, streaming the reply text and TTS audio as
     they're generated instead of waiting for the full response."""
@@ -688,7 +696,7 @@ async def handle_text_message(websocket: WebSocket, data: dict):
         logger.error(f"Error handling text message: {e}", exc_info=True)
         await websocket.send_json({
             "type": "error",
-            "message": f"Text processing failed: {str(e)}"
+            "message": friendly_error(e)
         })
 
 

@@ -2508,6 +2508,8 @@
         function handleError(message) {
             statusMessage.textContent = 'ERROR: ' + (message || 'unknown');
             console.error('Server error:', message);
+            // Say it in the chat too: the status line alone is easy to miss, and then Harvey just looks stuck.
+            addChatMessage('assistant', '\u26a0\ufe0f ' + (message || 'Something went wrong. Please try again.'));
             // Don't leave a half-finished bubble around for the next turn to append into
             currentAssistantBubble = null;
             currentAssistantRawText = '';
