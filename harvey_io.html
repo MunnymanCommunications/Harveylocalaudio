@@ -433,6 +433,32 @@
             text-align: right;
         }
 
+        /* Formatted replies */
+        .message.assistant .message-bubble { text-align: left; }
+        .message-bubble .md-h { font-weight: bold; font-size: 1.12em; margin: 10px 0 4px; }
+        .message-bubble ul, .message-bubble ol { margin: 6px 0; padding-left: 24px; }
+        .message-bubble li { margin: 3px 0; }
+        .message-bubble .md-gap { height: 10px; }
+        .message-bubble code { background: #2a0a0a; border-radius: 4px; padding: 1px 5px; }
+        .message-bubble pre { background: #140505; border-radius: 6px; padding: 10px; margin: 6px 0; overflow-x: auto; }
+        .message-bubble pre code { background: none; padding: 0; }
+        .message-bubble > :first-child { margin-top: 0; }
+        .message-bubble > :last-child { margin-bottom: 0; }
+
+        /* Voice-mode teleprompter: four lines, the sentence being spoken stands out */
+        .prompter { width: min(760px, 90vw); height: 168px; margin-top: 18px; overflow: hidden; position: relative; text-align: center;
+            -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
+        .prompter[hidden] { display: none; }
+        .prompter-line { font-size: 18px; line-height: 1.5; color: #8d7b7b; padding: 2px 8px; transition: color 0.2s ease, font-size 0.2s ease; }
+        .prompter-line.current { font-size: 26px; line-height: 1.4; color: #ffffff; }
+        .prompter-line.you { color: #ff8080; }
+        .prompter-pad { height: 84px; }
+        .voice-mode.prompting .harvey-circle { width: 190px; height: 190px; }
+        .voice-mode.prompting .harvey-circle::before { width: 206px; height: 206px; }
+        .voice-mode.prompting .harvey-text { font-size: 20px; letter-spacing: 3px; }
+        .voice-mode.prompting .status-text { margin-top: 22px; }
+        .voice-mode.prompting .mic-button { margin-top: 14px; padding: 12px 32px; }
+
         .message-bubble {
             display: inline-block;
             max-width: 70%;
@@ -955,6 +981,7 @@
                 <div class="harvey-text">HARVEY IO</div>
             </div>
             <div class="status-text" id="statusMessage">PRESS TO ACTIVATE</div>
+            <div class="prompter" id="prompter" aria-live="off" hidden></div>
             <div class="thinking-panel" id="thinkingPanel" hidden>
                 <div class="thinking-label">THINKING...</div>
                 <div class="thinking-live" id="thinkingLive"></div>
@@ -1034,7 +1061,7 @@
 
     <script>
         // Configuration - Auto-detect WebSocket URL
-        const API_KEY = 'MB8w2x1hGPRBVhZdnRvqJuBxnADUQjFc7GsqXEnJJ8w';
+        const API_KEY = '__HARVEY_API_KEY__';
         // How the microphone is recorded. The server fills in 'wav' for the Lantern edition (which ships without
         // FFmpeg, so it cannot decode WebM/MP4); otherwise the placeholder stays and the browser's MediaRecorder is used.
         const CAPTURE_MODE = '__HARVEY_CAPTURE__';
@@ -1327,8 +1354,7 @@
             currentAssistantBubble = null;
             currentAssistantRawText = '';
             chatContainer.innerHTML = '';
-            const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            for (const t of turns) addChatMessage(t.role === 'user' ? 'user' : 'assistant', esc(t.content));
+            for (const t of turns) addChatMessage(t.role === 'user' ? 'user' : 'assistant', String(t.content));
             chatContainer.scrollTop = chatContainer.scrollHeight;
         }
 
@@ -1391,6 +1417,7 @@
                             handleLibraryResults(message);
                         }
                         else if (message.type === 'transcription') {
+                            prompterHeard(message.text);
                             console.log('Transcription:', message.text);
                             maybeShowHealthNotice(message.text);
                             statusMessage.textContent = 'GENERATING RESPONSE...';
@@ -1846,6 +1873,7 @@
                     if (stopped) return;
                     source = ctx.createBufferSource();
                     source.buffer = buffer;
+                    clip.duration = buffer.duration;
                     source.connect(ctx.destination);
                     source.onended = () => { if (!stopped && clip.onended) clip.onended(); };
                     source.start();
@@ -2487,6 +2515,122 @@
             if (loadingMsg) loadingMsg.remove();
         }
 
+        // ----- Reply formatting (bold, headings, lists, code). Everything is escaped first. -----
+        function escapeHtml(s) {
+            return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function formatInline(s) {
+            return escapeHtml(s).split(/(`[^`]+`)/).map((part) => {
+                if (part.length > 2 && part[0] === '`' && part[part.length - 1] === '`') return '<code>' + part.slice(1, -1) + '</code>';
+                return part.replace(/\*\*(?=\S)(.+?\S)\*\*/g, '<strong>$1</strong>')
+                           .replace(/(^|[^*\w])\*(?=[^\s*])([^*]*[^\s*])\*(?![*\w])/g, '$1<em>$2</em>');
+            }).join('');
+        }
+
+        function formatReply(text) {
+            let html = '', list = '', code = null, gap = false;
+            const closeList = () => { if (list) { html += '</' + list + '>'; list = ''; } };
+            const addGap = () => { if (gap && html) html += '<div class="md-gap"></div>'; };
+            for (const line of String(text || '').trim().split('\n')) {
+                if (/^\s*```/.test(line)) {
+                    if (code === null) { closeList(); addGap(); gap = false; code = []; }
+                    else { html += '<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>'; code = null; }
+                    continue;
+                }
+                if (code !== null) { code.push(line); continue; }
+                if (!line.trim()) { gap = true; continue; }
+                const bullet = line.match(/^\s*[-*•]\s+(.*)$/);
+                const number = line.match(/^\s*(\d{1,3})[.)]\s+(.*)$/);
+                if (bullet || number) {
+                    const kind = bullet ? 'ul' : 'ol';
+                    if (list !== kind) {
+                        closeList(); addGap();
+                        html += bullet ? '<ul>' : '<ol start="' + Number(number[1]) + '">';
+                        list = kind;
+                    }
+                    html += '<li>' + formatInline(bullet ? bullet[1] : number[2]) + '</li>';
+                } else {
+                    closeList(); addGap();
+                    const head = line.match(/^\s*#{1,6}\s+(.*)$/);
+                    html += head ? '<div class="md-h">' + formatInline(head[1]) + '</div>' : '<div>' + formatInline(line) + '</div>';
+                }
+                gap = false;
+            }
+            if (code !== null) html += '<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>';
+            closeList();
+            return html;
+        }
+
+        function showReply(bubble, text) {
+            bubble.dataset.raw = text || '';      // the speaker button reads this, not the formatted page text
+            bubble.innerHTML = formatReply(text);
+        }
+        // ----- end reply formatting -----
+
+        // ----- Voice-mode teleprompter -----
+        const prompter = document.getElementById('prompter');
+        let prompterWasRecording = false;
+
+        function prompterShow(on) {
+            prompter.hidden = !on;
+            document.getElementById('voiceMode').classList.toggle('prompting', on);
+        }
+
+        function prompterClear() {
+            prompter.innerHTML = '<div class="prompter-pad"></div><div class="prompter-rows"></div><div class="prompter-pad"></div>';
+            prompter.scrollTop = 0;
+        }
+
+        function prompterAdd(text, kind) {
+            if (!prompter.firstChild) prompterClear();
+            const line = document.createElement('div');
+            line.className = 'prompter-line' + (kind ? ' ' + kind : '');
+            line.textContent = text;
+            prompter.querySelector('.prompter-rows').appendChild(line);
+            return line;
+        }
+
+        // Put a line in the middle of the window; a sentence too tall to fit starts at the top instead.
+        function prompterFocus(line) {
+            if (!line || !line.isConnected) return;
+            prompter.querySelectorAll('.current').forEach(el => el.classList.remove('current'));
+            line.classList.add('current');
+            prompterShow(isVoiceMode);
+            const room = Math.max(24, (prompter.clientHeight - line.offsetHeight) / 2);
+            prompter.scrollTo({ top: line.offsetTop - room, behavior: 'smooth' });
+        }
+
+        // Move through a sentence that is taller than the window while it is being spoken.
+        function prompterFollow(line, seconds) {
+            if (!line || !seconds) return;
+            const extra = line.offsetHeight - (prompter.clientHeight - 48);
+            if (extra <= 0) return;
+            const start = performance.now();
+            const step = (now) => {
+                if (!line.isConnected || !line.classList.contains('current')) return;
+                const done = Math.min(1, (now - start) / (seconds * 1000));
+                if (done > 0.25) prompter.scrollTop = line.offsetTop - 24 + extra * Math.min(1, (done - 0.25) / 0.6);
+                if (done < 1) requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+        }
+
+        function prompterHeard(text) {
+            prompterClear();
+            if (text) prompterFocus(prompterAdd('You: ' + text, 'you'));
+        }
+
+        setInterval(() => {
+            if (isRecording && !prompterWasRecording) {
+                prompterClear();
+                prompterFocus(prompterAdd('Listening... your words appear when you pause.'));
+            }
+            prompterWasRecording = isRecording;
+            prompterShow(isVoiceMode && !!prompter.querySelector('.prompter-line'));
+        }, 250);
+        // ----- end teleprompter -----
+
         // Handle a live text token - appends into a growing assistant bubble so
         // the reply appears as it's generated instead of all at once at the end
         function handleToken(message) {
@@ -2505,7 +2649,7 @@
             }
 
             currentAssistantRawText += message.text;
-            currentAssistantBubble.querySelector('.message-bubble').textContent = currentAssistantRawText;
+            showReply(currentAssistantBubble.querySelector('.message-bubble'), currentAssistantRawText);
             chatContainer.scrollTop = chatContainer.scrollHeight;
         }
 
@@ -2654,6 +2798,7 @@
             try { if (vadState) vadState.monitoringActive = false; } catch (e) {}
             stopConversationMode();
             isHarveySpeaking = false;
+            prompterClear();
             micButton.classList.remove('recording');
             micButton.querySelector('.mic-text').textContent = 'TAP TO SPEAK';
             statusMessage.textContent = 'PRESS TO ACTIVATE';
@@ -2706,7 +2851,7 @@
             btn.addEventListener('click', () => {
                 if (activeSpeech && activeSpeech.btn === btn) { stopSpeech(); return; }
                 muteIncoming = false;
-                const text = bubble.textContent.trim();
+                const text = (bubble.dataset.raw || bubble.textContent).trim();
                 if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
                 stopSpeech();
                 const id = Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -2774,7 +2919,8 @@
                 audioChunkQueue.push({
                     index: message.chunk_index,
                     url: audioUrl,
-                    sentence: message.sentence
+                    sentence: message.sentence,
+                    line: message.speech_id ? null : prompterAdd(message.sentence)
                 });
 
                 // Start playing if not already playing
@@ -2811,7 +2957,9 @@
             };
 
             try {
+                prompterFocus(chunk.line);
                 await audio.play();
+                prompterFollow(chunk.line, audio.duration);
             } catch (error) {
                 console.error('Error playing audio:', error);
                 URL.revokeObjectURL(chunk.url);
@@ -2831,7 +2979,7 @@
             // (raw streamed tokens may still contain [MEMORY_SAVE]/[TOOL] tags that
             // only get stripped once the full response has been generated)
             if (currentAssistantBubble) {
-                currentAssistantBubble.querySelector('.message-bubble').textContent = message.text;
+                showReply(currentAssistantBubble.querySelector('.message-bubble'), message.text);
                 addSpeakButton(currentAssistantBubble);
                 if (message.latency_ms != null) {
                     currentAssistantBubble.querySelector('.message-meta').textContent = `⚡ ${message.latency_ms}ms`;
@@ -2966,9 +3114,13 @@
             }
 
             messageDiv.innerHTML = `
-                <div class="message-bubble">${text}</div>
+                <div class="message-bubble"></div>
                 ${metaHTML}
             `;
+
+            const bubble = messageDiv.querySelector('.message-bubble');
+            if (sender === 'assistant') showReply(bubble, text);
+            else bubble.textContent = text;
 
             chatContainer.appendChild(messageDiv);
             if (sender === 'assistant') addSpeakButton(messageDiv);

@@ -23,12 +23,12 @@ curl -s http://localhost:4040/api/tunnels | jq -r '.tunnels[0].public_url'
 
 ### API Key
 ```
-MB8w2x1hGPRBVhZdnRvqJuBxnADUQjFc7GsqXEnJJ8w
+YOUR_API_KEY_HERE
 ```
 
 **Location:** Query parameter in WebSocket URL
 ```
-/ws/audio?api_key=MB8w2x1hGPRBVhZdnRvqJuBxnADUQjFc7GsqXEnJJ8w
+/ws/audio?api_key=YOUR_API_KEY_HERE
 ```
 
 **Security Note:** This API key is stored in `/home/nic/Harveylocalaudio/backend/.api_key`
@@ -154,7 +154,7 @@ import websockets
 import json
 import base64
 
-API_KEY = "MB8w2x1hGPRBVhZdnRvqJuBxnADUQjFc7GsqXEnJJ8w"
+API_KEY = "YOUR_API_KEY_HERE"
 WS_URL = f"wss://be15f84a5e11.ngrok-free.app/ws/audio?api_key={API_KEY}"
 
 async def talk_to_harvey():
@@ -188,7 +188,7 @@ asyncio.run(talk_to_harvey())
 const WebSocket = require('ws');
 const fs = require('fs');
 
-const API_KEY = 'MB8w2x1hGPRBVhZdnRvqJuBxnADUQjFc7GsqXEnJJ8w';
+const API_KEY = 'YOUR_API_KEY_HERE';
 const WS_URL = `wss://be15f84a5e11.ngrok-free.app/ws/audio?api_key=${API_KEY}`;
 
 const ws = new WebSocket(WS_URL);
@@ -231,7 +231,7 @@ ws.on('error', (error) => {
 
 ### Browser JavaScript Example
 ```javascript
-const API_KEY = 'MB8w2x1hGPRBVhZdnRvqJuBxnADUQjFc7GsqXEnJJ8w';
+const API_KEY = 'YOUR_API_KEY_HERE';
 const WS_URL = `wss://be15f84a5e11.ngrok-free.app/ws/audio?api_key=${API_KEY}`;
 
 const ws = new WebSocket(WS_URL);

@@ -4,6 +4,7 @@ Harvey AI WebSocket API - Test Connection Script
 Quick test to verify your AI application can connect to Harvey
 """
 
+import os
 import asyncio
 import websockets
 import json
@@ -11,7 +12,7 @@ import base64
 import sys
 
 # ==================== CONFIGURATION ====================
-API_KEY = "MB8w2x1hGPRBVhZdnRvqJuBxnADUQjFc7GsqXEnJJ8w"
+API_KEY = os.environ.get("HARVEY_API_KEY", "")
 
 # Choose your endpoint:
 # Option 1: Local network (faster, requires same network)
