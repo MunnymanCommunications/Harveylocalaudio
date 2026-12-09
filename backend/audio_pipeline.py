@@ -111,8 +111,8 @@ class AudioPipeline:
             await self.stt.initialize()
             logger.info("STT engine initialized")
         except Exception as e:
-            logger.error(f"Failed to initialize STT: {e}")
-            raise
+            # Typed chat must still open: only listening depends on this.
+            logger.error(f"Failed to initialize STT (the microphone will not work): {e}")
 
         # Initialize LLM
         try:
