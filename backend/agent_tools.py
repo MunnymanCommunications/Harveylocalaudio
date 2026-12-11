@@ -13,7 +13,7 @@ import operator
 import shutil
 import subprocess
 from datetime import datetime
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 import psutil
 
@@ -236,9 +236,16 @@ LIBRARY_TOOL_SCHEMAS = [
         "military medical manuals, preparedness guides). Use it for any first aid, medical, water, food, shelter or "
         "survival question you are not completely sure about. The best page opens on the user's screen.",
         {"query": {"type": "string", "description": "Key words, e.g. 'tourniquet' or 'purify water'"}}, ["query"]),
-    _fn("open_library_page", "Bring a library page up on the user's screen so they can read it themselves.",
-        {"title": {"type": "string", "description": "The page title or topic, e.g. 'Emergency tourniquet'"}}, ["title"]),
+    _fn("open_library_page", "Read a library page and show it on the user's screen. Leave the title empty to read the page "
+        "that is already open (use it when the user asks what the page says); give a title to open and read another one.",
+        {"title": {"type": "string", "description": "The page title or topic, e.g. 'Emergency tourniquet'; empty = the open page"}}),
 ]
+
+
+# How much of a library page the model gets to read (characters; about 4 per word-piece). A slow computer reads
+# these before it answers, so they are kept to the start of the article, where the answer usually is.
+PAGE_CHARS_SEARCH = 1500
+PAGE_CHARS_OPEN = 2500
 
 
 class AgentTools:
@@ -273,6 +280,7 @@ class AgentTools:
         self.memory = memory_manager
         self.library = library
         self.ui_events: List[Dict[str, Any]] = []      # things for the page to show (e.g. open a library page)
+        self.current_page: Optional[Dict[str, Any]] = None   # the library page open on the user's screen
         self._impl: Dict[str, Callable[..., str]] = {
             "calculator": lambda expression="", **_: calculate(expression),
             "get_datetime": lambda **_: self.tm.get_datetime(),
@@ -295,18 +303,35 @@ class AgentTools:
         if not results:
             return f"The library has nothing on '{query}'. Answer from what you know and say you are not sure."
         self.ui_events.append({"type": "library_results", "query": query, "results": results, "open": results[0]["url"]})
-        lines = [f"{i}. {r['title']} ({r['book']}): {r['snippet']}" for i, r in enumerate(results, 1)]
-        return ("Library results (the first page is now open on the user's screen):\n" + "\n".join(lines) +
-                "\nAnswer from these results, keep any numbers and warnings exactly, and say which page you used.")
+        self.current_page = results[0]
+        top = results[0]
+        text = self.library.page_text(top["url"], PAGE_CHARS_SEARCH) or top["snippet"]
+        lines = [f"First page, '{top['title']}' ({top['book']}), now open on the user's screen. What it says:\n{text}"]
+        if len(results) > 1:
+            lines.append("Other pages that may help: " + "; ".join(f"'{r['title']}'" for r in results[1:]))
+        return ("\n".join(lines) + "\nAnswer from the text above, keep any numbers and warnings exactly, and say which page "
+                "you used. If the page does not answer the question, say so and answer from what you know, saying you are not sure.")
 
     def _open_library_page(self, title: str) -> str:
         if not self.library or not self.library.available():
             return "The offline library is not available right now."
-        results = self.library.search(title, limit=1)
-        if not results:
-            return f"No library page found for '{title}'."
-        self.ui_events.append({"type": "library_results", "query": title, "results": results, "open": results[0]["url"]})
-        return f"Opened '{results[0]['title']}' ({results[0]['book']}) on the user's screen."
+        title = (title or "").strip()
+        if title:
+            results = self.library.search(title, limit=1)
+            if not results:
+                return f"No library page found for '{title}'."
+            page = results[0]
+            self.ui_events.append({"type": "library_results", "query": title, "results": results, "open": page["url"]})
+            self.current_page = page
+        elif self.current_page:
+            page = self.current_page
+        else:
+            return "No library page is open yet. Call search_library with key words, or give a title."
+        text = self.library.page_text(page["url"], PAGE_CHARS_OPEN)
+        if not text:
+            return f"Opened '{page['title']}' ({page['book']}) on the user's screen, but its text could not be read."
+        return (f"'{page['title']}' ({page['book']}) is open on the user's screen. What it says:\n{text}\n"
+                "Answer from this text, keep any numbers and warnings exactly.")
 
     def take_ui_events(self) -> List[Dict[str, Any]]:
         events, self.ui_events = self.ui_events, []

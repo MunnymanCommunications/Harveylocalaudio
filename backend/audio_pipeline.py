@@ -417,14 +417,19 @@ class AudioPipeline:
             except Exception as e:
                 found = []
                 logger.warning(f"Library search failed: {e}")
+            if found and not Library.relevant(last_user, found[0]):
+                logger.info(f"📖 library: no page title matches the question; not opening '{found[0]['title']}'")
+                found = []
             if found:
                 logger.info(f"📖 library page opened: {found[0]['title']} ({found[0]['book']})")
+                self.agent_tools.current_page = found[0]      # so "what does that page say" can be read
                 try:
                     await self.ui_sink({"type": "library_results", "query": last_user, "results": found, "open": found[0]["url"]})
                 except Exception as e:
                     logger.warning(f"Could not send the library page to the page: {e}")
                 note = (f"\n\nLIBRARY: the page '{found[0]['title']}' ({found[0]['book']}) is now open on the user's screen. "
-                        "After the steps, say in one short sentence that you opened it for more detail.")
+                        "After the steps, say in one short sentence that you opened it for more detail. "
+                        "If the user asks what the page says, call open_library_page with no title to read it.")
                 messages[:] = append_to_last_user(messages, note)
 
         spoke = False

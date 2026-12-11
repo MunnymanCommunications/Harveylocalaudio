@@ -65,19 +65,56 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(out[0]["snippet"], "a match here")
         self.assertTrue(lib.fulltext_calls)
 
-    def test_tools_open_the_page_and_tell_the_model_what_to_say(self):
+    def test_search_gives_the_model_the_page_text_to_read(self):
         class TM:
             def _audit(self, *a): pass
-        lib = FakeLibrary(["Tourniquet"])
+        lib = FakeLibrary(["Tourniquet", "Tourniquet test"])
         tools = AgentTools(TM(), None, lib)
         text = tools.run("search_library", {"query": "tourniquet"})
-        self.assertIn("1. Tourniquet", text)
+        self.assertIn("'Tourniquet'", text)
+        self.assertIn("Real first words of the page.", text)             # the text itself, not just a title
+        self.assertIn("'Tourniquet test'", text)                         # the other pages are named
         events = tools.take_ui_events()
         self.assertEqual(events[0]["type"], "library_results")
         self.assertEqual(events[0]["open"], "/content/wm_2026/Tourniquet")
         self.assertEqual(tools.take_ui_events(), [])                    # taken once
-        self.assertIn("Opened 'Tourniquet'", tools.run("open_library_page", {"title": "tourniquet"}))
+
+    def test_open_page_reads_it_and_no_title_reads_the_open_page(self):
+        class TM:
+            def _audit(self, *a): pass
+        lib = FakeLibrary(["Tourniquet"])
+        tools = AgentTools(TM(), None, lib)
+        self.assertIn("No library page is open", tools.run("open_library_page", {}))
+        out = tools.run("open_library_page", {"title": "tourniquet"})
+        self.assertIn("'Tourniquet'", out)
+        self.assertIn("Real first words of the page.", out)
         self.assertTrue(tools.take_ui_events())
+        tools.take_ui_events()
+        again = tools.run("open_library_page", {})                       # "what does that page say?"
+        self.assertIn("Real first words of the page.", again)
+        self.assertEqual(tools.take_ui_events(), [])                    # already on the screen: not opened twice
+
+    def test_page_text_leaves_out_notes_boxes_and_references(self):
+        class Page(FakeLibrary):
+            def _get(self, path, timeout=8.0):
+                if path.startswith("/content/"):
+                    return (b"<html><head><title>x</title></head><body><div class='hatnote'>For other uses, see X.</div>"
+                            b"<table><tr><td>Infobox</td></tr></table><h2>Bleeding</h2>"
+                            b"<p>Bleeding is blood loss.<sup>[1]</sup> Press firmly on the wound. Keep pressing.</p>"
+                            b"<p>A second paragraph that is long enough to be cut. " + b"More words. " * 40 + b"</p></body></html>")
+                return super()._get(path, timeout)
+        text = Page([]).page_text("/content/wm_2026/Bleeding", 120)
+        self.assertTrue(text.startswith("Bleeding"))
+        self.assertIn("Bleeding is blood loss.", text)
+        for noise in ("hatnote", "For other uses", "Infobox", "[1]"):
+            self.assertNotIn(noise, text)
+        self.assertLessEqual(len(text), 120)
+        self.assertTrue(text.endswith("."))                              # ends on a whole sentence
+
+    def test_a_page_whose_title_has_nothing_to_do_with_the_question_is_not_relevant(self):
+        self.assertTrue(Library.relevant("My leg is bleeding badly", {"title": "Bleeding"}))
+        self.assertTrue(Library.relevant("how do I set a tourniquet", {"title": "Tourniquet test"}))
+        self.assertFalse(Library.relevant("My leg is bleeding badly", {"title": "Socio-economic background"}))
 
     def test_tools_say_so_when_library_is_off(self):
         class TM:
@@ -89,6 +126,8 @@ class LibraryTests(unittest.TestCase):
     def test_library_tools_are_separate_from_the_always_on_tools(self):
         names = {t["function"]["name"] for t in LIBRARY_TOOL_SCHEMAS}
         self.assertEqual(names, {"search_library", "open_library_page"})
+        open_page = [t for t in LIBRARY_TOOL_SCHEMAS if t["function"]["name"] == "open_library_page"][0]["function"]
+        self.assertEqual(open_page["parameters"]["required"], [])        # no title = read the page that is open
         self.assertFalse(names & {t["function"]["name"] for t in TOOL_SCHEMAS})
 
 

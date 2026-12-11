@@ -111,15 +111,35 @@ class Library:
             out.append({"title": title, "url": f"/content/{book_id}/{path}", "book": self._book_title(book_id), "snippet": ""})
         return out
 
-    def _snippet(self, url: str) -> str:
-        """First readable words of a page (the search result text is only used when we have no page)."""
+    def page_text(self, url: str, max_chars: int = 420) -> str:
+        """The readable words at the start of a page (menus, info boxes, tables and "for other uses see" notes
+        left out). The model is given this to read; a snippet of a few words is not enough to answer from."""
         try:
             raw = self._get(urllib.parse.quote(url, safe="/%:@"), timeout=10.0).decode("utf-8", "replace")
         except Exception:
             return ""
-        raw = re.sub(r"(?is)<(script|style|head|nav|table)[^>]*>.*?</\1>", " ", raw)
+        raw = re.sub(r"(?is)<(script|style|head|nav|table|sup)[^>]*>.*?</\1>", " ", raw)
+        raw = re.sub(r"(?is)<div[^>]*(hatnote|navbox|infobox|thumb)[^>]*>.*?</div>", " ", raw)
+        raw = re.sub(r"(?i)</(p|h[1-6]|li|div|tr)>|<br\s*/?>", "\n", raw)           # keep the paragraph breaks
         text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
-        return re.sub(r"\s+", " ", text).strip()[:420]
+        text = re.sub(r"[ \t\r\f\v]+", " ", text)
+        text = re.sub(r"\s*\n\s*", "\n", text).strip()
+        if len(text) > max_chars:                               # end on a whole sentence or line when there is one
+            cut = text[:max_chars]
+            end = max(cut.rfind(". "), cut.rfind(".\n"), cut.rfind("\n"))
+            text = cut[:end + 1] if end > max_chars * 0.6 else cut
+        return text.strip()
+
+    def _snippet(self, url: str) -> str:
+        """First readable words of a page (the search result text is only used when we have no page)."""
+        return re.sub(r"\s+", " ", self.page_text(url, 420)).strip()
+
+    @staticmethod
+    def relevant(query: str, result: Dict) -> bool:
+        """Does the page's title share a key word with the question? A full-text match on a page that merely
+        mentions a word ("Socio-economic background" for a bleeding question) is not worth opening by itself."""
+        title = (result.get("title") or "").lower()
+        return any(t[:5] in title for t in key_terms(query) if len(t) > 2)
 
     def search(self, query: str, limit: int = 3) -> List[Dict]:
         """Best matches first: page titles that match the key words (most specific word first), then full-text
