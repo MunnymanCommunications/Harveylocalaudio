@@ -325,41 +325,27 @@ class SurvivalRAG:
         floor = min(self.KEYWORD_MIN_SCORE, top)
         return [self._as_result(self.documents[j], kw[j]) for j in order[:top_k] if kw[j] >= floor]
 
-    def augment_prompt(
-        self,
-        user_query: str,
-        system_prompt: str,
-        ultra_low_latency: bool = False
-    ) -> str:
-        """
-        Augment the system prompt with relevant survival knowledge
+    def notes_for(self, user_query: str, ultra_low_latency: bool = False) -> str:
+        """The reference notes (and how to use them) for one question; "" when no card fits.
 
-        Args:
-            user_query: User's question
-            system_prompt: Original system prompt
-            ultra_low_latency: If True, request 1-2 sentence answers
-
-        Returns:
-            Enhanced system prompt with survival knowledge context
+        These change with every question, so they go at the END of the conversation, not in the system prompt: the
+        start of the prompt then stays identical from turn to turn and the model reuses what it already read.
         """
-        # Search for relevant manual content
         relevant_docs = self.search(user_query, top_k=2)
-
         if not relevant_docs:
-            if ultra_low_latency:
-                return system_prompt + "\n\nIMPORTANT: Give a concise 1-2 sentence answer. Be brief and direct."
-            return system_prompt
-
+            return "\n\nIMPORTANT: Give a concise 1-2 sentence answer. Be brief and direct." if ultra_low_latency else ""
         rag_context = "\n\nREFERENCE NOTES (reliable, from first-aid and survival guides):\n"
         for i, doc in enumerate(relevant_docs, 1):
             rag_context += f"[{i}] {doc['title']}\n{doc['content']}\n\n"
         rag_context += "END OF NOTES.\n"
-
         instructions = self.NOTES_INSTRUCTIONS
         if ultra_low_latency:
             instructions += " Emergency: be brief and direct."
+        return rag_context + instructions
 
-        return system_prompt + rag_context + instructions
+    def augment_prompt(self, user_query: str, system_prompt: str, ultra_low_latency: bool = False) -> str:
+        """The system prompt followed by this question's notes (same text as notes_for)."""
+        return system_prompt + self.notes_for(user_query, ultra_low_latency)
 
     def get_manual_list(self) -> List[str]:
         """Get list of available survival manuals"""

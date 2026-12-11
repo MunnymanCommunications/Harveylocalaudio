@@ -65,6 +65,30 @@ def _topic_words(text: str) -> set:
     return {w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in _TOPIC_STOPWORDS}
 
 
+BACKGROUND_MARK = ("\n\n[Background for you only. The person did not say what follows, so never repeat it back unless "
+                   "they ask what you remember or it directly helps the answer.]")
+
+
+def append_to_last_user(messages: list, text: str) -> list:
+    """A copy of `messages` with `text` added to the end of the last user message (the saved chat is not touched).
+
+    Everything that differs from one question to the next goes here, never in the system prompt: the start of the
+    prompt (instructions, tools, earlier turns) then stays the same from turn to turn, so the model reuses what it
+    already read and answers sooner (it used to read all of it again each time, tens of seconds on a slow computer).
+    """
+    if not text.strip():
+        return list(messages)
+    out = list(messages)
+    for i in range(len(out) - 1, -1, -1):
+        if out[i].get("role") == "user":
+            content = out[i]["content"]
+            if BACKGROUND_MARK not in content:      # say once that this is not the person's own words
+                content += BACKGROUND_MARK
+            out[i] = {**out[i], "content": content + text}
+            return out
+    return out + [{"role": "user", "content": text.strip()}]
+
+
 class AudioPipeline:
     """Complete audio processing pipeline"""
 
@@ -153,6 +177,30 @@ class AudioPipeline:
                 self.survival_rag = None
 
         logger.info("Audio pipeline ready")
+        if lantern_env.lantern_mode():
+            self._warm_task = asyncio.create_task(self._warm_up())      # in the background: Harvey is usable right away
+
+    async def _warm_up(self):
+        """Read the part of the prompt that never changes (instructions and tool list) once now, and load the model, so
+        the first question does not wait for either. A slow computer needs a minute or more for them."""
+        started = time.time()
+        gen = None
+        try:
+            system = self._build_enhanced_system_prompt({}, "")
+            tools = TOOL_SCHEMAS + (LIBRARY_TOOL_SCHEMAS if self.library.available() else [])
+            gen = self.llm.chat_stream_with_tools(
+                [{"role": "system", "content": system}, {"role": "user", "content": "Hi"}], tools)
+            async for _ in gen:
+                break                                       # the first word is proof it has read everything
+            logger.info(f"Warm-up done in {time.time() - started:.0f}s: the first question will start sooner")
+        except Exception as e:  # noqa: BLE001  (never let this disturb Harvey)
+            logger.info(f"Warm-up skipped: {e}")
+        finally:
+            if gen is not None:
+                try:
+                    await gen.aclose()
+                except Exception:  # noqa: BLE001
+                    pass
 
     async def cleanup(self):
         """Cleanup resources"""
@@ -248,7 +296,7 @@ class AudioPipeline:
 
     def _build_enhanced_system_prompt(self, context: Dict[str, Any] = None, memory_context: str = None) -> str:
         """
-        Build the full system prompt with date/time, memory contents, and tool list.
+        Build the system prompt: instructions, today's date and the tool list. It must not change from question to question.
         memory_context: facts already fetched off the event loop (Nexus is an HTTP call); if None
         they are read here.
         """
@@ -262,15 +310,6 @@ class AudioPipeline:
         today = datetime.now().strftime("%A, %B %d, %Y")
         parts.append(f"\nToday's date: {today} (use get_datetime for the time of day)")
 
-        # Inject memory contents. When asked what he remembers, Harvey should read these out.
-        if memory_context is None:
-            memory_context = self.memory.get_memory_context()
-        if memory_context:
-            parts.append("\n\n=== FACTS YOU REMEMBER (say them out loud, word for word, when asked) ===\n"
-                         f"{memory_context}\n=== END OF FACTS ===")
-        else:
-            parts.append("\n\nYou don't remember any facts yet.")
-
         parts.append(
             "\n\nTOOLS: You can call tools. Use calculator for every calculation. You DO have live access to "
             "this computer: for any question about how it is doing (CPU, GPU, graphics card, memory, RAM, "
@@ -283,6 +322,16 @@ class AudioPipeline:
         )
 
         return "\n".join(parts)
+
+    def _facts_block(self, memory_context: str = None) -> str:
+        """What Harvey remembers, for the end of the conversation (see append_to_last_user). When asked what he remembers,
+        Harvey should read these out."""
+        if memory_context is None:
+            memory_context = self.memory.get_memory_context()
+        if memory_context:
+            return ("\n\n=== FACTS YOU REMEMBER (say them out loud, word for word, when asked) ===\n"
+                    f"{memory_context}\n=== END OF FACTS ===")
+        return "\n\nYou don't remember any facts yet."
 
     @staticmethod
     def _speakable(text: str) -> str:
@@ -317,10 +366,7 @@ class AudioPipeline:
             logger.info(f"🧮 calculator (pre-computed): {math[1]}")
             note = (f"\n\nCALCULATOR: the user's question works out to {math[1]}. "
                     "Tell the user this exact result in plain words.")
-            if messages and messages[0].get("role") == "system":
-                messages[0] = {**messages[0], "content": messages[0]["content"] + note}
-            else:
-                messages.insert(0, {"role": "system", "content": note.strip()})
+            messages[:] = append_to_last_user(messages, note)
 
         # Same idea for questions about this computer: small models often answer them without
         # calling system_status and invent numbers, so look the numbers up first.
@@ -332,10 +378,7 @@ class AudioPipeline:
             logger.info("🖥️ system status (pre-fetched for the question)")
             note = (f"\n\nLIVE SYSTEM STATUS of this computer, just measured:\n{status}\n"
                     "Answer from these numbers exactly; don't invent any.")
-            if messages and messages[0].get("role") == "system":
-                messages[0] = {**messages[0], "content": messages[0]["content"] + note}
-            else:
-                messages.insert(0, {"role": "system", "content": note.strip()})
+            messages[:] = append_to_last_user(messages, note)
 
         # Memory: a forget/remember request gets the matching facts and an explicit instruction.
         forget_intent = bool(FORGET_RE.search(last_user)) and not DONT_FORGET_RE.search(last_user)
@@ -363,10 +406,7 @@ class AudioPipeline:
             note = ("\n\nMEMORY: the user wants you to remember something. Call save_memory with a short topic "
                     "and the fact before you reply.")
         if note:
-            if messages and messages[0].get("role") == "system":
-                messages[0] = {**messages[0], "content": messages[0]["content"] + note}
-            else:
-                messages.insert(0, {"role": "system", "content": note.strip()})
+            messages[:] = append_to_last_user(messages, note)
         self._turn_tools = []
 
         # Survival / first-aid question (it matches the field guide) and the offline library is running: open the best
@@ -385,8 +425,7 @@ class AudioPipeline:
                     logger.warning(f"Could not send the library page to the page: {e}")
                 note = (f"\n\nLIBRARY: the page '{found[0]['title']}' ({found[0]['book']}) is now open on the user's screen. "
                         "After the steps, say in one short sentence that you opened it for more detail.")
-                if messages and messages[0].get("role") == "system":
-                    messages[0] = {**messages[0], "content": messages[0]["content"] + note}
+                messages[:] = append_to_last_user(messages, note)
 
         spoke = False
 
@@ -569,18 +608,13 @@ class AudioPipeline:
         memory_context = await asyncio.to_thread(self.memory.get_memory_context, user_input)
         system_content = self._build_enhanced_system_prompt(context, memory_context)
 
-        # Augment with SurvivalRAG if available
+        # What changes with each question (what he remembers, reference notes) goes at the end, not in the system prompt
+        turn_context = self._facts_block(memory_context)
         if self.survival_rag:
-            system_content = self.survival_rag.augment_prompt(
-                user_input,
-                system_content,
-                ultra_low_latency=self.ultra_low_latency
-            )
+            turn_context += self.survival_rag.notes_for(user_input, ultra_low_latency=self.ultra_low_latency)
 
-        # Build messages with system prompt
-        messages = [
-            {"role": "system", "content": system_content}
-        ] + self.conversation_history
+        messages = append_to_last_user(
+            [{"role": "system", "content": system_content}] + self.conversation_history, turn_context)
 
         # Debug logging
         logger.info(f"Generating with {len(messages)} messages, user_input: '{user_input}'")
@@ -728,26 +762,17 @@ class AudioPipeline:
         memory_context = await asyncio.to_thread(self.memory.get_memory_context, user_input)
         system_content = self._build_enhanced_system_prompt(context, memory_context)
 
+        turn_context = self._facts_block(memory_context)       # what changes with each question goes at the end
         if given_name:
-            system_content += (f"\n\nThe user's name is {given_name} and it is already saved: do not call save_memory "
-                               "for the name. Greet them by name in one short sentence.")
+            turn_context += (f"\n\nThe user's name is {given_name} and it is already saved: do not call save_memory "
+                             "for the name. Greet them by name in one short sentence.")
         if TIME_RE.search(user_input):      # only now: a clock in every turn would slow every reply (see above)
-            system_content += (f"\n\nThe time right now is {datetime.now().strftime('%I:%M %p').lstrip('0')}. "
-                               "Use exactly this time.")
-        without_notes = system_content
+            turn_context += (f"\n\nThe time right now is {datetime.now().strftime('%I:%M %p').lstrip('0')}. "
+                             "Use exactly this time.")
+        notes = self.survival_rag.notes_for(user_input, ultra_low_latency=self.ultra_low_latency) if self.survival_rag else ""
 
-        # Augment with SurvivalRAG if available
-        if self.survival_rag:
-            system_content = self.survival_rag.augment_prompt(
-                user_input,
-                system_content,
-                ultra_low_latency=self.ultra_low_latency
-            )
-
-        # Build messages with system prompt
-        messages = [
-            {"role": "system", "content": system_content}
-        ] + self.conversation_history
+        messages = append_to_last_user(
+            [{"role": "system", "content": system_content}] + self.conversation_history, turn_context + notes)
 
         # Debug logging
         logger.info(f"Generating with progressive TTS for input: '{user_input}'")
@@ -833,7 +858,7 @@ class AudioPipeline:
                     logger.error(f"TTS failed for final fragment: {e}")
 
             # First run: after helping with what they said, ask their name (once, never in an emergency).
-            urgent = system_content != without_notes or bool(URGENT_RE.search(user_input))
+            urgent = bool(notes) or bool(URGENT_RE.search(user_input))
             if not given_name and not urgent and await self._should_ask_name(''.join(response_chunks)):
                 question = name_intro.QUESTION
                 response_chunks.append(question)

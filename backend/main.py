@@ -589,6 +589,13 @@ async def handle_audio_message(websocket: WebSocket, data: dict):
         )
         stt_time_ms = int((time.time() - stt_start) * 1000)
 
+        if not re.search(r"\w", transcription or ""):
+            # Only noise or a stray "." was heard. Answering it would keep a slow computer busy for a minute for nothing.
+            logger.info(f"No words heard (got {transcription!r}); not answering")
+            await websocket.send_json({"type": "audio_complete", "text": "", "latency_ms": stt_time_ms,
+                                       "metadata": {"stt_time_ms": stt_time_ms, "skipped": "no speech"}})
+            return
+
         await websocket.send_json({"type": "transcription", "text": transcription})
 
         async def on_token(token: str):
