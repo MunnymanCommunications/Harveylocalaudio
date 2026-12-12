@@ -69,6 +69,13 @@ BACKGROUND_MARK = ("\n\n[Background for you only. The person did not say what fo
                    "they ask what you remember or it directly helps the answer.]")
 
 
+def own_words(content: str) -> str:
+    """What the person actually said: the message without the background notes added after BACKGROUND_MARK. Every
+    check on the question (maths, memory, library, field guide) must use this, never the padded message: the notes
+    contain words like "Background" that match library pages and reference cards by accident."""
+    return (content or "").split(BACKGROUND_MARK, 1)[0]
+
+
 def append_to_last_user(messages: list, text: str) -> list:
     """A copy of `messages` with `text` added to the end of the last user message (the saved chat is not touched).
 
@@ -360,7 +367,7 @@ class AudioPipeline:
 
         # Spoken maths is worked out up front, so the answer never depends on the model
         # remembering to call the calculator.
-        last_user = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
+        last_user = own_words(next((m["content"] for m in reversed(messages) if m.get("role") == "user"), ""))
         math = spoken_math(last_user)
         if math:
             logger.info(f"🧮 calculator (pre-computed): {math[1]}")

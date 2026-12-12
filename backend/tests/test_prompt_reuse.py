@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import audio_pipeline  # noqa: E402
-from audio_pipeline import append_to_last_user  # noqa: E402
+from audio_pipeline import append_to_last_user, own_words, Library  # noqa: E402
 
 
 class AppendToLastUser(unittest.TestCase):
@@ -50,3 +50,24 @@ class SystemPromptIsFixed(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnWords(unittest.TestCase):
+    """The notes added after the person's words (labelled "Background...") must never count as the question: the label's
+    own word "Background" once opened the library page 'Socio-economic background' for every survival question."""
+
+    def test_notes_are_cut_off(self):
+        msgs = append_to_last_user([{"role": "user", "content": "My leg is bleeding bad"}], "\n\nNOTES: tourniquet")
+        self.assertIn("Background", msgs[0]["content"])
+        self.assertEqual(own_words(msgs[0]["content"]), "My leg is bleeding bad")
+
+    def test_plain_message_is_unchanged(self):
+        self.assertEqual(own_words("Remind me to call Sam"), "Remind me to call Sam")
+        self.assertEqual(own_words(""), "")
+
+    def test_the_label_no_longer_matches_a_page_title(self):
+        from library_client import Library
+        msgs = append_to_last_user([{"role": "user", "content": "Remind me to call Sam tomorrow."}], "\n\nNOTES")
+        page = {"title": "Socio-economic background"}
+        self.assertTrue(Library.relevant(msgs[0]["content"], page))      # the old bug: padded text matches by accident
+        self.assertFalse(Library.relevant(own_words(msgs[0]["content"]), page))
