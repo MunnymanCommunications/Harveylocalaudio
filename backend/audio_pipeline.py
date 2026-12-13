@@ -65,6 +65,8 @@ def _topic_words(text: str) -> set:
     return {w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in _TOPIC_STOPWORDS}
 
 
+PAGE_NOTE_CHARS = 1400      # how much of an open library page goes into one question (a slow computer reads all of it each time)
+
 BACKGROUND_MARK = ("\n\n[Background for you only. The person did not say what follows, so never repeat it back unless "
                    "they ask what you remember or it directly helps the answer.]")
 
@@ -355,6 +357,19 @@ class AudioPipeline:
         if self.llm is not None:
             self.llm.think = self.thinking_enabled
 
+    async def _page_text_note(self, page: dict, question: str, lead: bool) -> str:
+        """The words of an open library page that the model should answer from (empty when there are none)."""
+        try:
+            text = await asyncio.to_thread(self.agent_tools.page_excerpt, page, question, PAGE_NOTE_CHARS, lead)
+        except Exception as e:
+            logger.warning(f"Could not read the library page for the model: {e}")
+            return ""
+        if not text:
+            return ""
+        logger.info(f"📖 page text for the model: {len(text)} characters of '{page['title']}'")
+        return (f"\n\nTEXT OF THE OPEN LIBRARY PAGE '{page['title']}' ({page['book']}). If the question is about this page, "
+                f"answer from this text, keep any numbers and warnings exactly, and say it comes from the page:\n{text}")
+
     async def _agent_stream(self, messages: list):
         """
         Stream Harvey's reply, running any tools he asks for in between.
@@ -418,6 +433,7 @@ class AudioPipeline:
 
         # Survival / first-aid question (it matches the field guide) and the offline library is running: open the best
         # library page on the user's screen ourselves. Small models rarely call a search tool on their own.
+        page_opened = False
         if self.library.available() and self.survival_rag and self.ui_sink and self.survival_rag.search(last_user, top_k=1):
             try:
                 found = await asyncio.to_thread(self.library.search, last_user, 3)
@@ -429,6 +445,7 @@ class AudioPipeline:
                 found = []
             if found:
                 logger.info(f"📖 library page opened: {found[0]['title']} ({found[0]['book']})")
+                page_opened = True
                 self.agent_tools.current_page = found[0]      # so "what does that page say" can be read
                 try:
                     await self.ui_sink({"type": "library_results", "query": last_user, "results": found, "open": found[0]["url"]})
@@ -436,7 +453,14 @@ class AudioPipeline:
                     logger.warning(f"Could not send the library page to the page: {e}")
                 note = (f"\n\nLIBRARY: the page '{found[0]['title']}' ({found[0]['book']}) is now open on the user's screen. "
                         "After the steps, say in one short sentence that you opened it for more detail. "
-                        "If the user asks what the page says, call open_library_page with no title to read it.")
+                        "If the user asks what the page says, call open_library_page with no title to read it."
+                        + await self._page_text_note(found[0], last_user, lead=True))
+                messages[:] = append_to_last_user(messages, note)
+        if not page_opened and self.library.available() and self.agent_tools.current_page and last_user.strip():
+            # A page is already open and this is another question: if part of that page answers it, the model reads
+            # that part (small models rarely call a tool to look, and the answer may be far down a long page).
+            note = await self._page_text_note(self.agent_tools.current_page, last_user, lead=False)
+            if note:
                 messages[:] = append_to_last_user(messages, note)
 
         spoke = False

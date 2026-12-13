@@ -237,8 +237,10 @@ LIBRARY_TOOL_SCHEMAS = [
         "survival question you are not completely sure about. The best page opens on the user's screen.",
         {"query": {"type": "string", "description": "Key words, e.g. 'tourniquet' or 'purify water'"}}, ["query"]),
     _fn("open_library_page", "Read a library page and show it on the user's screen. Leave the title empty to read the page "
-        "that is already open (use it when the user asks what the page says); give a title to open and read another one.",
-        {"title": {"type": "string", "description": "The page title or topic, e.g. 'Emergency tourniquet'; empty = the open page"}}),
+        "that is already open (use it when the user asks what the page says); give a title to open and read another one. "
+        "Use 'about' to find the parts of a long page that answer a question.",
+        {"title": {"type": "string", "description": "The page title or topic, e.g. 'Emergency tourniquet'; empty = the open page"},
+         "about": {"type": "string", "description": "What to look for in the page, e.g. 'how long to keep pressing'"}}),
 ]
 
 
@@ -292,10 +294,19 @@ class AgentTools:
             "read_file": lambda path="", **_: self.tm.read_file(path=path),
             "write_file": lambda path="", content="", **_: self.tm.write_file(path=path, content=content),
             "search_library": lambda query="", **_: self._search_library(query),
-            "open_library_page": lambda title="", **_: self._open_library_page(title),
+            "open_library_page": lambda title="", about="", **_: self._open_library_page(title, about),
         }
 
     # ---- offline library (Kiwix)
+    def page_excerpt(self, page: Dict[str, Any], question: str, total: int, lead: bool = True) -> str:
+        """What the model reads of a page: its first words, then the parts of the whole page that match the question.
+        With lead=False only the matching parts (empty when nothing in the page matches)."""
+        start = ""
+        if lead:
+            start = self.library.page_text(page["url"], min(700, total // 2))
+        more = self.library.best_passages(page["url"], question, max(total - len(start), 200), skip=start)
+        return "\n".join(([start] if start else []) + more).strip()
+
     def _search_library(self, query: str) -> str:
         if not self.library or not self.library.available():
             return "The offline library is not available right now."
@@ -305,14 +316,14 @@ class AgentTools:
         self.ui_events.append({"type": "library_results", "query": query, "results": results, "open": results[0]["url"]})
         self.current_page = results[0]
         top = results[0]
-        text = self.library.page_text(top["url"], PAGE_CHARS_SEARCH) or top["snippet"]
+        text = self.page_excerpt(top, query, PAGE_CHARS_SEARCH) or top["snippet"]
         lines = [f"First page, '{top['title']}' ({top['book']}), now open on the user's screen. What it says:\n{text}"]
         if len(results) > 1:
             lines.append("Other pages that may help: " + "; ".join(f"'{r['title']}'" for r in results[1:]))
         return ("\n".join(lines) + "\nAnswer from the text above, keep any numbers and warnings exactly, and say which page "
                 "you used. If the page does not answer the question, say so and answer from what you know, saying you are not sure.")
 
-    def _open_library_page(self, title: str) -> str:
+    def _open_library_page(self, title: str, about: str = "") -> str:
         if not self.library or not self.library.available():
             return "The offline library is not available right now."
         title = (title or "").strip()
@@ -327,7 +338,8 @@ class AgentTools:
             page = self.current_page
         else:
             return "No library page is open yet. Call search_library with key words, or give a title."
-        text = self.library.page_text(page["url"], PAGE_CHARS_OPEN)
+        text = (self.page_excerpt(page, about, PAGE_CHARS_OPEN) if (about or "").strip()
+                else self.library.page_text(page["url"], PAGE_CHARS_OPEN))
         if not text:
             return f"Opened '{page['title']}' ({page['book']}) on the user's screen, but its text could not be read."
         return (f"'{page['title']}' ({page['book']}) is open on the user's screen. What it says:\n{text}\n"

@@ -131,5 +131,69 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(names & {t["function"]["name"] for t in TOOL_SCHEMAS})
 
 
+class LongPage(FakeLibrary):
+    """A page long enough that the answer to a question is far below the first words."""
+    def _get(self, path, timeout=8.0):
+        if path.startswith("/content/"):
+            filler = "".join(f"<p>Background paragraph {i} about the history and the causes, which has nothing to do with treatment.</p>"
+                             for i in range(40))
+            return (b"<html><body><p>Bleeding is blood loss from the body, inside or outside.</p>" + filler.encode() +
+                    b"<h2>First aid</h2><p>Apply firm direct pressure with a clean cloth and keep pressing for at least ten minutes without looking.</p>"
+                    b"<p>A tourniquet goes two to three inches above the wound, never on a joint, and the time is written on the skin.</p></body></html>")
+        return super()._get(path, timeout)
+
+
+class PageQuestions(unittest.TestCase):
+    URL = "/content/wm_2026/Bleeding"
+
+    def test_the_part_of_the_page_that_answers_is_found_far_down(self):
+        lib = LongPage([])
+        self.assertNotIn("tourniquet", lib.page_text(self.URL, 1500))           # the start of the page does not reach it
+        parts = lib.best_passages(self.URL, "where does the tourniquet go?")
+        self.assertEqual(len(parts), 1)
+        self.assertIn("two to three inches above the wound", parts[0])
+        self.assertTrue(parts[0].startswith("First aid: "))                     # with its section heading
+
+    def test_nothing_comes_back_when_the_page_does_not_answer(self):
+        lib = LongPage([])
+        self.assertEqual(lib.best_passages(self.URL, "who won the football game last night"), [])
+        self.assertEqual(lib.best_passages(self.URL, "what time is it"), [])        # a lone short word matches by accident
+        self.assertEqual(lib.best_passages(self.URL, ""), [])
+
+    def test_excerpt_is_the_start_plus_the_matching_parts(self):
+        class TM:
+            def _audit(self, *a): pass
+        lib = LongPage([])
+        tools = AgentTools(TM(), None, lib)
+        page = {"title": "Bleeding", "url": self.URL, "book": "WikiMed"}
+        text = tools.page_excerpt(page, "how long should I keep pressing", 1400)
+        self.assertIn("Bleeding is blood loss", text)
+        self.assertIn("keep pressing for at least ten minutes", text)
+        self.assertLessEqual(len(text), 1400)
+        only = tools.page_excerpt(page, "how long should I keep pressing", 1400, lead=False)
+        self.assertNotIn("Bleeding is blood loss", only)
+        self.assertEqual(tools.page_excerpt(page, "who won the football game", 1400, lead=False), "")
+
+    def test_open_page_about_a_question_reads_the_right_part(self):
+        class TM:
+            def _audit(self, *a): pass
+        tools = AgentTools(TM(), None, LongPage(["Bleeding"]))
+        out = tools.run("open_library_page", {"title": "Bleeding", "about": "where does the tourniquet go"})
+        self.assertIn("two to three inches above the wound", out)
+        plain = tools.run("open_library_page", {})
+        self.assertNotIn("tourniquet", plain)                                       # without 'about' it is still the start only
+
+    def test_the_page_is_fetched_once(self):
+        class Counting(LongPage):
+            n = 0
+            def _get(self, path, timeout=8.0):
+                if path.startswith("/content/"):
+                    Counting.n += 1
+                return super()._get(path, timeout)
+        lib = Counting([])
+        lib.page_text(self.URL, 100); lib.best_passages(self.URL, "tourniquet goes where"); lib.page_text(self.URL, 900)
+        self.assertEqual(Counting.n, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

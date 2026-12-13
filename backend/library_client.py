@@ -19,6 +19,8 @@ _STOP = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "wi
          "me", "you", "your", "it", "this", "that", "there", "about", "tell", "show", "find", "look", "up", "please",
          "need", "want", "get", "make", "if", "so", "some", "any", "from", "have", "has", "had", "am", "we", "us"}
 
+_SKIP_SECTIONS = {"references", "external links", "further reading", "see also", "notes", "sources", "citations", "bibliography"}
+
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # it is a local server: never a proxy
 
 
@@ -111,9 +113,12 @@ class Library:
             out.append({"title": title, "url": f"/content/{book_id}/{path}", "book": self._book_title(book_id), "snippet": ""})
         return out
 
-    def page_text(self, url: str, max_chars: int = 420) -> str:
-        """The readable words at the start of a page (menus, info boxes, tables and "for other uses see" notes
-        left out). The model is given this to read; a snippet of a few words is not enough to answer from."""
+    def full_text(self, url: str) -> str:
+        """All the readable words of a page (menus, info boxes, tables and "for other uses see" notes left out),
+        kept for a few pages so a follow-up question does not fetch it again."""
+        cache = self.__dict__.setdefault("_page_cache", {})
+        if url in cache:
+            return cache[url]
         try:
             raw = self._get(urllib.parse.quote(url, safe="/%:@"), timeout=10.0).decode("utf-8", "replace")
         except Exception:
@@ -124,11 +129,54 @@ class Library:
         text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
         text = re.sub(r"[ \t\r\f\v]+", " ", text)
         text = re.sub(r"\s*\n\s*", "\n", text).strip()
+        if len(cache) >= 6:
+            cache.pop(next(iter(cache)))
+        cache[url] = text
+        return text
+
+    def page_text(self, url: str, max_chars: int = 420) -> str:
+        """The readable words at the start of a page. The model is given this to read; a snippet of a few words is
+        not enough to answer from."""
+        text = self.full_text(url)
         if len(text) > max_chars:                               # end on a whole sentence or line when there is one
             cut = text[:max_chars]
             end = max(cut.rfind(". "), cut.rfind(".\n"), cut.rfind("\n"))
             text = cut[:end + 1] if end > max_chars * 0.6 else cut
         return text.strip()
+
+    def best_passages(self, url: str, question: str, max_chars: int = 1400, skip: str = "") -> List[str]:
+        """The parts of the whole page that answer the question, in page order: paragraphs that contain the
+        question's key words (the more of them, the better), each with its section heading. Nothing when no
+        part of the page matches, so a follow-up that is about something else adds nothing. `skip` is text the
+        model already has (the start of the page)."""
+        words = [w for w in key_terms(question) if len(w) >= 4]
+        if not words or (len(words) == 1 and len(words[0]) < 5):          # a lone short word ("time") matches by accident
+            return []
+        stems = list(dict.fromkeys(w[:5] for w in words))
+        need = 1 if len(stems) <= 2 else 2
+        heading, parts = "", []
+        for line in self.full_text(url).split("\n"):
+            line = line.strip()
+            if not line:
+                continue
+            if len(line) < 40 and not line.endswith((".", ":", ";")):       # a section heading, not a sentence
+                heading = line
+                continue
+            if heading.lower() in _SKIP_SECTIONS:
+                continue
+            if skip and line[:80] in skip:
+                continue
+            low = line.lower()
+            score = sum(1 for s in stems if s in low)
+            if score >= need:
+                parts.append((score, len(parts), (heading + ": " if heading else "") + line[:700]))
+        chosen, used = [], 0
+        for score, order, text in sorted(parts, key=lambda x: (-x[0], x[1])):
+            if used + len(text) > max_chars:
+                continue
+            chosen.append((order, text))
+            used += len(text) + 1
+        return [text for _, text in sorted(chosen)]
 
     def _snippet(self, url: str) -> str:
         """First readable words of a page (the search result text is only used when we have no page)."""
