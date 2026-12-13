@@ -103,7 +103,8 @@
             justify-content: center;
             cursor: pointer;
             position: relative;
-            transition: all 0.3s ease;
+            transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1), height 0.6s cubic-bezier(0.4, 0, 0.2, 1),
+                        transform 0.3s ease, box-shadow 0.3s ease, background 0.3s ease, border-color 0.3s ease;
             box-shadow:
                 0 0 30px rgba(255, 0, 0, 0.5),
                 inset 0 0 30px rgba(255, 0, 0, 0.2);
@@ -289,6 +290,28 @@
         .library-result .b { color: #aa7777; font-size: 11px; }
         .library-result .s { color: #ccc; font-size: 12px; margin-top: 2px; }
         .library-panel iframe { flex: 1; border: 0; background: #fff; }
+
+        /* Library open: the circle glides to a slim rail on the left so the page has the room, and it still shows
+           listening / thinking / speaking (the circle's pulse and the words under it). The glide itself is in
+           setLibraryOpen() (position change) plus the size transition on .harvey-circle. */
+        .library-panel.open { animation: libraryIn 0.45s cubic-bezier(0.4, 0, 0.2, 1); }
+        @keyframes libraryIn { from { transform: translateX(48px); opacity: 0; } to { transform: none; opacity: 1; } }
+        /* phones keep the full-screen library; there is no room for a rail */
+        @media (min-width: 601px) {
+            body.library-open .library-panel { width: min(760px, calc(100vw - 190px)); }
+            body.library-open .voice-mode { position: fixed; left: 12px; top: 0; bottom: 0; width: 166px; z-index: 3; }
+            body.library-open .voice-mode .harvey-circle { width: 112px; height: 112px; border-width: 3px; }
+            body.library-open .voice-mode .harvey-circle::before { width: 124px; height: 124px; }
+            body.library-open .voice-mode .harvey-text { font-size: 15px; letter-spacing: 2px; }
+            body.library-open .voice-mode .status-text { margin-top: 14px; font-size: 11px; letter-spacing: 1.5px; text-align: center; line-height: 1.4; }
+            body.library-open .voice-mode .prompter { display: none; }
+            body.library-open .voice-mode .thinking-panel { width: 160px; margin-top: 10px; padding: 6px 8px; }
+            body.library-open .voice-mode .thinking-live { font-size: 11px; max-height: 14vh; }
+            body.library-open .voice-mode .mic-button { margin-top: 12px; padding: 10px 14px; gap: 2px; }
+            body.library-open .voice-mode .mic-icon { font-size: 22px; }
+            body.library-open .voice-mode .mic-text { font-size: 9px; letter-spacing: 1px; }
+            body.library-open .voice-mode .end-btn { margin-top: 10px; padding: 7px 12px; font-size: 10px; letter-spacing: 1px; }
+        }
         .library-foot { padding: 6px 12px; font-size: 11px; color: #aa7777; border-top: 1px solid #660000; }
 
         /* Thinking mode: Harvey's reasoning, streamed live */
@@ -2677,9 +2700,24 @@
             libraryToggle.hidden = !libraryInfo.available;
         }
         function libraryUrl(path) { return location.protocol + '//' + location.hostname + ':' + libraryInfo.port + path; }
+        // Open or close the library drawer. Harvey's circle moves between the middle of the screen and the left rail:
+        // measure where it is, switch, then slide it from the old place to the new one (it keeps its status colours).
+        function setLibraryOpen(open) {
+            if (libraryPanel.classList.contains('open') === open) return;
+            const first = voiceMode.getBoundingClientRect();
+            libraryPanel.classList.toggle('open', open);
+            document.body.classList.toggle('library-open', open);
+            if (!voiceMode.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            const last = voiceMode.getBoundingClientRect();
+            const dx = (first.left + first.width / 2) - (last.left + last.width / 2);
+            const dy = (first.top + first.height / 2) - (last.top + last.height / 2);
+            if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+            voiceMode.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+                              { duration: 600, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' });
+        }
         function openLibrary() {
             if (!libraryInfo.available) return;
-            libraryPanel.classList.add('open');
+            setLibraryOpen(true);
             if (!libraryFrame.getAttribute('src')) libraryFrame.src = libraryUrl('/');
         }
         function showLibraryPage(r) {
@@ -2725,9 +2763,9 @@
             } catch (err) { libraryResults.textContent = 'Search failed (' + err.message + ').'; }
         });
         document.getElementById('libraryHome').addEventListener('click', () => { openLibrary(); libraryFrame.src = libraryUrl('/'); });
-        document.getElementById('libraryClose').addEventListener('click', () => libraryPanel.classList.remove('open'));
+        document.getElementById('libraryClose').addEventListener('click', () => setLibraryOpen(false));
         libraryToggle.addEventListener('click', () => {
-            libraryPanel.classList.contains('open') ? libraryPanel.classList.remove('open') : openLibrary();
+            libraryPanel.classList.contains('open') ? setLibraryOpen(false) : openLibrary();
         });
 
         // ----- Thinking mode (optional): watch Harvey reason, live, in text and voice -----
