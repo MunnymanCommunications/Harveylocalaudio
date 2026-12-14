@@ -434,7 +434,11 @@ class AudioPipeline:
         # Survival / first-aid question (it matches the field guide) and the offline library is running: open the best
         # library page on the user's screen ourselves. Small models rarely call a search tool on their own.
         page_opened = False
-        if self.library.available() and self.survival_rag and self.ui_sink and self.survival_rag.search(last_user, top_k=1):
+        asked_for_library = bool(re.search(r"\b(library|look (it|that|this) up|search|open (it|that|the page|a page)|pull up|find (me )?(a )?page)\b",
+                                           last_user, re.I))
+        wants_page = self.library.available() and self.ui_sink and (
+            asked_for_library or (self.survival_rag and self.survival_rag.search(last_user, top_k=1)))
+        if wants_page:
             try:
                 found = await asyncio.to_thread(self.library.search, last_user, 3)
             except Exception as e:
@@ -456,6 +460,14 @@ class AudioPipeline:
                         "If the user asks what the page says, call open_library_page with no title to read it."
                         + await self._page_text_note(found[0], last_user, lead=True))
                 messages[:] = append_to_last_user(messages, note)
+        if wants_page and not page_opened and not self.agent_tools.current_page:
+            # We looked and nothing matched. A small model will otherwise say it found and opened a page anyway.
+            messages[:] = append_to_last_user(messages, "\n\nLIBRARY: the library was searched for this question and no page matched. "
+                "Do not say you found, searched for or opened a page. Say plainly that the library has nothing on it, "
+                "then answer from what you know, and say when you are unsure.")
+        elif not wants_page and self.library.available() and not self.agent_tools.current_page:
+            messages[:] = append_to_last_user(messages, "\n\nLIBRARY: no library page was opened for this message. "
+                "Never say you searched the library or opened a page unless a LIBRARY note above says so.")
         if not page_opened and self.library.available() and self.agent_tools.current_page and last_user.strip():
             # A page is already open and this is another question: if part of that page answers it, the model reads
             # that part (small models rarely call a tool to look, and the answer may be far down a long page).
